@@ -1,0 +1,189 @@
+.config-form .form-section {
+  margin-bottom: 32px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.config-form .form-section:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border: none;
+}
+
+.config-form h3 {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-main);
+  margin-bottom: 16px;
+}
+
+.form-hint {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-top: 6px;
+  line-height: 1.4;
+}
+
+/* HTTP Method & URL Row */
+.method-url-row .form-group:first-child {
+  flex: 0 0 140px;
+}
+
+.method-url-row .form-group:last-child {
+  flex: 1;
+}
+
+/* Dynamic Rows (Headers, Mappings) */
+.dynamic-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.dynamic-row .form-group {
+  margin-bottom: 0;
+  flex: 1;
+}
+
+.dynamic-row .btn-icon-danger {
+  height: 42px; /* Match input height */
+  width: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-medium);
+  border-radius: 8px;
+  background: white;
+  color: var(--danger);
+  cursor: pointer;
+  transition: all 0.2s;
+  flex-shrink: 0;
+}
+
+.dynamic-row .btn-icon-danger:hover {
+  background: var(--danger-bg);
+  border-color: var(--danger);
+}
+
+/* Value Mapping Subsection */
+.mapping-subsection {
+  background-color: var(--bg-body);
+  border: 1px solid var(--border-light);
+  border-radius: 12px;
+  padding: 20px;
+  margin-top: 16px;
+}
+
+.mapping-subsection h4 {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: var(--text-main);
+}
+
+.mapping-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 42px; /* Match input height */
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+/* Checkbox Label */
+.checkbox-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  cursor: pointer;
+  padding: 16px;
+  border: 1px solid var(--border-medium);
+  border-radius: 8px;
+  transition: all 0.2s;
+  background: white;
+}
+
+.checkbox-label:hover {
+  border-color: var(--primary);
+  background-color: var(--bg-body);
+}
+
+.checkbox-label input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.checkbox-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.checkbox-title {
+  font-weight: 600;
+  color: var(--text-main);
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+
+/* Test Result */
+.test-result {
+  margin-top: 24px;
+  padding: 16px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+}
+
+.test-result.success {
+  background-color: var(--success-bg);
+  border-color: #a7f3d0;
+  color: var(--success-text);
+}
+
+.test-result.error {
+  background-color: var(--danger-bg);
+  border-color: #fecaca;
+  color: var(--danger-text);
+}
+
+.test-result-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.test-preview-label {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  opacity: 0.7;
+  margin-top: 12px;
+  margin-bottom: 6px;
+}
+
+.code-block {
+  background-color: rgba(255, 255, 255, 0.6);
+  padding: 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-family: monospace;
+  overflow-x: auto;
+  border: 1px solid rgba(0, 0, 0, 0.05);
+  max-height: 200px;
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border-light);
+}
+
