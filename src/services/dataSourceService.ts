@@ -825,6 +825,166 @@ export async function saveFieldConfigurations(
   return data || 0;
 }
 
+// 시계열 태그 필드 데이터 조회 (timeseries로 태그된 필드만)
+export interface TimeSeriesFieldData {
+  sourceId: string;
+  sourceName: string;
+  entityId: string;
+  fieldName: string;
+  timestamp: string;
+  value: number;
+  text: string;
+}
+
+export async function getTimeSeriesTaggedData(
+  sourceId: string,
+  options: {
+    entityId?: string;
+    startTime?: string;
+    endTime?: string;
+    limit?: number;
+  } = {}
+): Promise<TimeSeriesFieldData[]> {
+  const { entityId, startTime, endTime, limit = 500 } = options;
+
+  // 1. 필드 설정에서 timeseries로 태그된 필드 조회
+  const fieldConfigs = await getFieldConfigurations(sourceId);
+  const timeseriesFields = fieldConfigs.filter(f => f.mappingType === 'timeseries');
+
+  if (timeseriesFields.length === 0) {
+    console.log(`[getTimeSeriesTaggedData] No timeseries fields found for source: ${sourceId}`);
+    return [];
+  }
+
+  console.log(`[getTimeSeriesTaggedData] Timeseries fields:`, timeseriesFields.map(f => f.key));
+
+  // 2. entity_time_series에서 데이터 조회
+  let query = supabase
+    .from('entity_time_series')
+    .select('source_id, entity_id, timestamp, fields')
+    .eq('source_id', sourceId)
+    .order('timestamp', { ascending: true })
+    .limit(limit);
+
+  if (entityId) {
+    query = query.eq('entity_id', entityId);
+  }
+  if (startTime) {
+    query = query.gte('timestamp', startTime);
+  }
+  if (endTime) {
+    query = query.lte('timestamp', endTime);
+  }
+
+  const { data, error } = await query;
+
+  if (error) {
+    console.error('시계열 태그 데이터 조회 오류:', error);
+    throw error;
+  }
+
+  // 3. timeseries 필드만 추출하여 반환
+  const result: TimeSeriesFieldData[] = [];
+  const timeseriesFieldNames = new Set(timeseriesFields.map(f => f.key));
+
+  for (const row of data || []) {
+    const fields = row.fields as Record<string, FieldValue>;
+    for (const [fieldName, fieldValue] of Object.entries(fields)) {
+      if (timeseriesFieldNames.has(fieldName)) {
+        result.push({
+          sourceId: row.source_id,
+          sourceName: '', // 나중에 채움
+          entityId: row.entity_id,
+          fieldName,
+          timestamp: row.timestamp,
+          value: fieldValue.value,
+          text: fieldValue.text,
+        });
+      }
+    }
+  }
+
+  console.log(`[getTimeSeriesTaggedData] Found ${result.length} timeseries data points`);
+  return result;
+}
+
+// 모든 소스에서 시계열 태그 필드 데이터 조회
+export async function getAllTimeSeriesTaggedData(
+  userId: string,
+  options: {
+    startTime?: string;
+    endTime?: string;
+    limit?: number;
+  } = {}
+): Promise<{
+  sourceId: string;
+  sourceName: string;
+  fieldName: string;
+  data: Array<{
+    entityId: string;
+    timestamp: string;
+    value: number;
+    text: string;
+  }>;
+}[]> {
+  // 1. 사용자의 모든 데이터 소스 조회
+  const sources = await getDataSources(userId);
+  const connectedSources = sources.filter(s => s.status === 'connected');
+
+  const result: {
+    sourceId: string;
+    sourceName: string;
+    fieldName: string;
+    data: Array<{
+      entityId: string;
+      timestamp: string;
+      value: number;
+      text: string;
+    }>;
+  }[] = [];
+
+  // 2. 각 소스별로 timeseries 필드 데이터 조회
+  for (const source of connectedSources) {
+    const fieldConfigs = await getFieldConfigurations(source.id);
+    const timeseriesFields = fieldConfigs.filter(f => f.mappingType === 'timeseries');
+
+    if (timeseriesFields.length === 0) continue;
+
+    const tsData = await getTimeSeriesTaggedData(source.id, options);
+
+    // 필드별로 그룹핑
+    const fieldDataMap = new Map<string, Array<{
+      entityId: string;
+      timestamp: string;
+      value: number;
+      text: string;
+    }>>();
+
+    for (const item of tsData) {
+      if (!fieldDataMap.has(item.fieldName)) {
+        fieldDataMap.set(item.fieldName, []);
+      }
+      fieldDataMap.get(item.fieldName)!.push({
+        entityId: item.entityId,
+        timestamp: item.timestamp,
+        value: item.value,
+        text: item.text,
+      });
+    }
+
+    for (const [fieldName, data] of fieldDataMap) {
+      result.push({
+        sourceId: source.id,
+        sourceName: source.name,
+        fieldName,
+        data,
+      });
+    }
+  }
+
+  return result;
+}
+
 // 필드 설정 조회 (선택된 필드만 반환)
 export async function getFieldConfigurations(sourceId: string): Promise<AnalysisField[]> {
   console.log(`[getFieldConfigurations] Fetching for source: ${sourceId}`);
