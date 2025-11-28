@@ -1,9 +1,19 @@
 import { useState, useMemo, useEffect } from 'react';
-import { Database, X, Download, FileJson, Table, Filter, Loader2 } from 'lucide-react';
-import type { DataSourceConfig } from '../types';
-import { getRawApiResponse, getEntityTimeSeriesData } from '../services/dataSourceService';
+import { Database, X, Download, FileJson, Table, Filter, Loader2, BarChart3, ArrowRight, Activity, Bell, Tag, Hash } from 'lucide-react';
+import type { DataSourceConfig, FieldMappingType, AnalysisField } from '../types';
+import { getRawApiResponse, getEntityTimeSeriesData, getFieldConfigurations } from '../services/dataSourceService';
 import type { EntityTimeSeriesRow } from '../services/dataSourceService';
 import './RawDataViewer.css';
+
+// 매핑 타입 정보 (FieldSelectorModal과 동일)
+const MAPPING_TYPE_INFO: Record<FieldMappingType, { label: string; icon: typeof BarChart3; color: string }> = {
+  none: { label: '미설정', icon: Hash, color: '#6b7280' },
+  timeseries: { label: '시계열', icon: BarChart3, color: '#3b82f6' },
+  text_to_number: { label: '텍스트→숫자', icon: ArrowRight, color: '#8b5cf6' },
+  status: { label: '상태', icon: Activity, color: '#10b981' },
+  event: { label: '이벤트', icon: Bell, color: '#f59e0b' },
+  label: { label: '라벨', icon: Tag, color: '#ec4899' },
+};
 
 interface RawDataViewerProps {
   source: DataSourceConfig | null;
@@ -17,6 +27,24 @@ export default function RawDataViewer({ source, onClose }: RawDataViewerProps) {
   const [loadingRaw, setLoadingRaw] = useState(false);
   const [entityTimeSeriesData, setEntityTimeSeriesData] = useState<EntityTimeSeriesRow[]>([]);
   const [loadingTimeSeries, setLoadingTimeSeries] = useState(false);
+  const [fieldConfigs, setFieldConfigs] = useState<AnalysisField[]>([]);
+
+  // DB에서 필드 설정 로드
+  useEffect(() => {
+    if (!source?.id) return;
+
+    const loadFieldConfigs = async () => {
+      try {
+        const configs = await getFieldConfigurations(source.id);
+        console.log(`[RawDataViewer] Loaded ${configs.length} field configs:`, configs);
+        setFieldConfigs(configs);
+      } catch (error) {
+        console.error('필드 설정 로드 오류:', error);
+      }
+    };
+
+    loadFieldConfigs();
+  }, [source?.id]);
 
   // DB에서 원본 응답 데이터 로드
   useEffect(() => {
@@ -74,6 +102,24 @@ export default function RawDataViewer({ source, onClose }: RawDataViewerProps) {
   const totalFieldCount = useMemo(() => {
     return entityTimeSeriesData.reduce((sum, row) => sum + Object.keys(row.fields).length, 0);
   }, [entityTimeSeriesData]);
+
+  // 필드별 매핑 타입 조회 헬퍼 (DB에서 로드한 fieldConfigs 사용)
+  const getFieldMappingType = (fieldName: string): FieldMappingType => {
+    // DB에서 로드한 필드 설정에서 찾기
+    const field = fieldConfigs.find(f => f.key === fieldName);
+    if (field?.mappingType) {
+      return field.mappingType;
+    }
+    // 폴백: source.analysisFields에서 찾기
+    const fallbackField = source?.analysisFields?.find(f => f.key === fieldName);
+    return fallbackField?.mappingType || 'none';
+  };
+
+  // 필드별 매핑 정보 조회
+  const getFieldMappingInfo = (fieldName: string) => {
+    const mappingType = getFieldMappingType(fieldName);
+    return MAPPING_TYPE_INFO[mappingType] || MAPPING_TYPE_INFO.none;
+  };
 
   if (!source) return null;
 
@@ -298,7 +344,7 @@ export default function RawDataViewer({ source, onClose }: RawDataViewerProps) {
                                           <span className="field-count-cell">{fieldNames.length}</span>
                                         </td>
                                         <td className="field-names-cell">
-                                          {fieldNames.slice(0, 4).map((name, i) => (
+                                          {fieldNames.slice(0, 4).map((name) => (
                                             <span key={name} style={{ 
                                               display: 'inline-block',
                                               padding: '2px 6px',
@@ -365,24 +411,40 @@ export default function RawDataViewer({ source, onClose }: RawDataViewerProps) {
                                 <div className="detail-section">
                                   <div className="detail-section-title">필드 값</div>
                                   <div className="fields-grid">
-                                    {Object.entries(selectedRow.fields).map(([fieldName, fieldValue]) => (
-                                      <div key={fieldName} className="field-card">
-                                        <div className="field-card-header">
-                                          <span className="field-card-name">{fieldName}</span>
-                                          <span className="field-card-type">{fieldValue.type || 'unknown'}</span>
-                                        </div>
-                                        <div className="field-card-body">
-                                          <div className="field-card-row">
-                                            <span className="field-card-label">원본값</span>
-                                            <span className="field-card-value">{fieldValue.text ?? '-'}</span>
+                                    {Object.entries(selectedRow.fields).map(([fieldName, fieldValue]) => {
+                                      const mappingInfo = getFieldMappingInfo(fieldName);
+                                      const MappingIcon = mappingInfo.icon;
+                                      return (
+                                        <div key={fieldName} className="field-card">
+                                          <div className="field-card-header">
+                                            <span className="field-card-name" title={fieldName}>
+                                              {fieldName.length > 15 ? `${fieldName.slice(0, 15)}...` : fieldName}
+                                            </span>
+                                            <span 
+                                              className="field-card-type" 
+                                              style={{ 
+                                                background: `linear-gradient(135deg, ${mappingInfo.color} 0%, ${mappingInfo.color}dd 100%)`,
+                                                color: 'white'
+                                              }}
+                                              title={mappingInfo.label}
+                                            >
+                                              <MappingIcon size={10} style={{ marginRight: '3px' }} />
+                                              {mappingInfo.label}
+                                            </span>
                                           </div>
-                                          <div className="field-card-row">
-                                            <span className="field-card-label">변환값</span>
-                                            <span className="field-card-value highlight">{fieldValue.value}</span>
+                                          <div className="field-card-body">
+                                            <div className="field-card-row">
+                                              <span className="field-card-label">원본값</span>
+                                              <span className="field-card-value">{fieldValue.text ?? '-'}</span>
+                                            </div>
+                                            <div className="field-card-row">
+                                              <span className="field-card-label">변환값</span>
+                                              <span className="field-card-value highlight">{fieldValue.value}</span>
+                                            </div>
                                           </div>
                                         </div>
-                                      </div>
-                                    ))}
+                                      );
+                                    })}
                                   </div>
                                 </div>
 

@@ -544,14 +544,17 @@
 }
 
 .field-card-type {
-  font-size: 9px;
+  font-size: 10px;
   color: white;
   background: linear-gradient(135deg, #64748b 0%, #475569 100%);
-  padding: 2px 8px;
-  border-radius: 10px;
-  text-transform: uppercase;
-  font-weight: 700;
-  letter-spacing: 0.3px;
+  padding: 3px 8px;
+  border-radius: 12px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
 }
 
 .field-card-body {

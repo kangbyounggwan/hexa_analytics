@@ -301,7 +301,11 @@ export default function ConnectPage() {
         if (field.isPrimaryKey) return;
 
         const rawValue = getFieldValue(record, field.key);
-        if (rawValue === undefined || rawValue === null) return;
+        
+        // label 타입은 항상 저장 (null이어도 저장)
+        // 다른 타입은 undefined면 건너뜀
+        if (rawValue === undefined && field.mappingType !== 'label') return;
+        if (rawValue === null && field.mappingType !== 'label' && field.mappingType !== 'event') return;
 
         let numericValue: number;
         const fieldType = field.mappingType || 'number';
@@ -326,8 +330,13 @@ export default function ConnectPage() {
             break;
 
           case 'event':
+            // event는 존재 여부(1) 또는 null일 때 0
+            numericValue = rawValue !== null && rawValue !== undefined ? 1 : 0;
+            break;
+
           case 'label':
-            numericValue = 1;
+            // label은 텍스트 저장이 목적, 숫자값은 0 (있으면 1, 없으면 0)
+            numericValue = rawValue !== null && rawValue !== undefined ? 1 : 0;
             break;
 
           default:
@@ -344,7 +353,7 @@ export default function ConnectPage() {
           fieldName: field.key,
           fieldType,
           value: numericValue,
-          valueText: String(rawValue),
+          valueText: rawValue === null ? 'null' : rawValue === undefined ? '' : String(rawValue),
         });
       });
     });
