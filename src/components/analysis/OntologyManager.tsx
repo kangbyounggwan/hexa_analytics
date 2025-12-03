@@ -1,9 +1,11 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useEffect } from 'react';
 import {
   FileSpreadsheet, Link2, AlertCircle, Check, X,
-  ChevronRight, Database, ArrowRight, Plus, Trash2, Eye
+  ChevronRight, Database, ArrowRight, Eye,
+  Loader2, RefreshCw
 } from 'lucide-react';
 import { useAuth } from '../../App';
+import { getDataSources, getFieldConfigurations } from '../../services/dataSourceService';
 
 // 타입 정의
 interface DataSource {
@@ -14,6 +16,7 @@ interface DataSource {
   rows: Record<string, unknown>[];
   idField?: string;        // 이 데이터소스의 PK 필드
   level: number;           // 계층 레벨 (0이 최하위)
+  status?: string;
 }
 
 interface DataColumn {
@@ -23,6 +26,12 @@ interface DataColumn {
   isId: boolean;           // PK 여부
   isForeignKey: boolean;   // FK 여부
   linkedTo?: string;       // 연결된 데이터소스 ID
+  mappingType?: string;    // 데이터 용도
+  foreignKeyTarget?: {
+    sourceId: string;
+    sourceName: string;
+    field: string;
+  };
 }
 
 interface EntityMapping {
@@ -31,71 +40,16 @@ interface EntityMapping {
   targetId: string;        // 상위 데이터소스
   sourceField: string;     // 하위의 FK 필드
   targetField: string;     // 상위의 PK 필드
+  isAuto?: boolean;        // FK 설정에서 자동 생성됨
 }
-
-// 샘플 데이터 (실제로는 API 연결 페이지에서 가져옴)
-const SAMPLE_DATA_SOURCES: DataSource[] = [
-  {
-    id: 'sensors',
-    name: '센서 데이터',
-    fileName: 'sensors.csv',
-    level: 0,
-    idField: 'sensor_id',
-    columns: [
-      { name: 'sensor_id', type: 'string', samples: ['S001', 'S002', 'S003'], isId: true, isForeignKey: false },
-      { name: 'sensor_name', type: 'string', samples: ['온도센서-A01', '압력센서-B02', '습도센서-C03'], isId: false, isForeignKey: false },
-      { name: 'equipment_id', type: 'string', samples: ['EQ001', 'EQ001', 'EQ002'], isId: false, isForeignKey: true },
-      { name: 'value', type: 'number', samples: ['25.5', '1.2', '65'], isId: false, isForeignKey: false },
-      { name: 'timestamp', type: 'date', samples: ['2024-01-15', '2024-01-15', '2024-01-15'], isId: false, isForeignKey: false },
-    ],
-    rows: [
-      { sensor_id: 'S001', sensor_name: '온도센서-A01', equipment_id: 'EQ001', value: 25.5, timestamp: '2024-01-15' },
-      { sensor_id: 'S002', sensor_name: '압력센서-B02', equipment_id: 'EQ001', value: 1.2, timestamp: '2024-01-15' },
-      { sensor_id: 'S003', sensor_name: '습도센서-C03', equipment_id: 'EQ002', value: 65, timestamp: '2024-01-15' },
-    ]
-  },
-  {
-    id: 'equipment',
-    name: '설비 데이터',
-    fileName: 'equipment.csv',
-    level: 1,
-    idField: 'equipment_id',
-    columns: [
-      { name: 'equipment_id', type: 'string', samples: ['EQ001', 'EQ002'], isId: true, isForeignKey: false },
-      { name: 'equipment_name', type: 'string', samples: ['CNC 가공기 #1', '컨베이어 #2'], isId: false, isForeignKey: false },
-      { name: 'factory_id', type: 'string', samples: ['F001', 'F001'], isId: false, isForeignKey: true },
-      { name: 'status', type: 'string', samples: ['running', 'idle'], isId: false, isForeignKey: false },
-    ],
-    rows: [
-      { equipment_id: 'EQ001', equipment_name: 'CNC 가공기 #1', factory_id: 'F001', status: 'running' },
-      { equipment_id: 'EQ002', equipment_name: '컨베이어 #2', factory_id: 'F001', status: 'idle' },
-    ]
-  },
-  {
-    id: 'factory',
-    name: '공장 데이터',
-    fileName: 'factory.csv',
-    level: 2,
-    idField: 'factory_id',
-    columns: [
-      { name: 'factory_id', type: 'string', samples: ['F001', 'F002'], isId: true, isForeignKey: false },
-      { name: 'factory_name', type: 'string', samples: ['1공장', '2공장'], isId: false, isForeignKey: false },
-      { name: 'location', type: 'string', samples: ['서울', '부산'], isId: false, isForeignKey: false },
-    ],
-    rows: [
-      { factory_id: 'F001', factory_name: '1공장', location: '서울' },
-      { factory_id: 'F002', factory_name: '2공장', location: '부산' },
-    ]
-  }
-];
 
 export default function OntologyManager() {
   const { user, showLoginModal } = useAuth();
-  const [dataSources, setDataSources] = useState<DataSource[]>(SAMPLE_DATA_SOURCES);
-  const [mappings, setMappings] = useState<EntityMapping[]>([
-    { id: 'm1', sourceId: 'sensors', targetId: 'equipment', sourceField: 'equipment_id', targetField: 'equipment_id' },
-    { id: 'm2', sourceId: 'equipment', targetId: 'factory', sourceField: 'factory_id', targetField: 'factory_id' },
-  ]);
+
+  // 데이터 상태
+  const [loading, setLoading] = useState(true);
+  const [dataSources, setDataSources] = useState<DataSource[]>([]);
+  const [mappings, setMappings] = useState<EntityMapping[]>([]);
 
   // 매핑 모달 상태
   const [showMappingModal, setShowMappingModal] = useState(false);
@@ -107,81 +61,104 @@ export default function OntologyManager() {
   // 미리보기 모달
   const [previewSource, setPreviewSource] = useState<DataSource | null>(null);
 
+  // 실제 데이터 로드
+  const loadData = useCallback(async () => {
+    if (!user?.id) return;
+
+    setLoading(true);
+    try {
+      // 1. 데이터 소스 목록 가져오기
+      const sources = await getDataSources(user.id);
+      const connectedSources = sources.filter(s => s.status === 'connected');
+
+      // 2. 각 소스의 필드 설정 가져오기
+      const loadedSources: DataSource[] = [];
+      const autoMappings: EntityMapping[] = [];
+
+      for (let i = 0; i < connectedSources.length; i++) {
+        const source = connectedSources[i];
+        const fields = await getFieldConfigurations(source.id);
+
+        // 필드를 DataColumn 형식으로 변환
+        const columns: DataColumn[] = fields.map(f => ({
+          name: f.key,
+          type: (f.type as DataColumn['type']) || 'unknown',
+          samples: f.sampleValue ? [String(f.sampleValue)] : [],
+          isId: f.isPrimaryKey || false,
+          isForeignKey: !!f.foreignKey,
+          linkedTo: f.foreignKey?.targetSourceId,
+          mappingType: f.mappingType,
+          foreignKeyTarget: f.foreignKey ? {
+            sourceId: f.foreignKey.targetSourceId,
+            sourceName: f.foreignKey.targetSourceName || '',
+            field: f.foreignKey.targetField
+          } : undefined
+        }));
+
+        // PK 필드 찾기
+        const pkField = columns.find(c => c.isId);
+
+        // 선택된 필드만 표시용 rows 생성 (샘플 데이터)
+        const selectedFields = fields.filter(f => f.selected);
+        const sampleRow: Record<string, unknown> = {};
+        selectedFields.forEach(f => {
+          sampleRow[f.key] = f.sampleValue;
+        });
+
+        loadedSources.push({
+          id: source.id,
+          name: source.name,
+          fileName: `${source.method || 'API'} - ${source.url.substring(0, 30)}...`,
+          columns,
+          rows: sampleRow ? [sampleRow] : [],
+          idField: pkField?.name,
+          level: i,
+          status: source.status
+        });
+
+        // FK 기반 자동 매핑 생성
+        columns.forEach(col => {
+          if (col.isForeignKey && col.foreignKeyTarget) {
+            const existingMapping = autoMappings.find(
+              m => m.sourceId === source.id &&
+                   m.targetId === col.foreignKeyTarget!.sourceId &&
+                   m.sourceField === col.name
+            );
+
+            if (!existingMapping) {
+              autoMappings.push({
+                id: `auto_${source.id}_${col.name}`,
+                sourceId: source.id,
+                targetId: col.foreignKeyTarget.sourceId,
+                sourceField: col.name,
+                targetField: col.foreignKeyTarget.field,
+                isAuto: true
+              });
+            }
+          }
+        });
+      }
+
+      setDataSources(loadedSources);
+      setMappings(autoMappings);
+    } catch (error) {
+      console.error('온톨로지 데이터 로드 오류:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, [user?.id]);
+
+  // 초기 로드
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
   // 레벨순 정렬된 데이터소스
   const sortedSources = useMemo(() => {
     return [...dataSources].sort((a, b) => a.level - b.level);
   }, [dataSources]);
 
-  // 파일 업로드 핸들러
-  const handleFileUpload = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const text = event.target?.result as string;
-      parseAndAddCSV(text, file.name);
-    };
-    reader.readAsText(file);
-    e.target.value = ''; // 리셋
-  }, []);
-
-  // CSV 파싱 및 데이터소스 추가
-  const parseAndAddCSV = (text: string, fileName: string) => {
-    const lines = text.trim().split('\n');
-    if (lines.length < 2) return;
-
-    const headers = lines[0].split(',').map(h => h.trim().replace(/"/g, ''));
-    const rows = lines.slice(1).map(line => {
-      const values = line.split(',').map(v => v.trim().replace(/"/g, ''));
-      const row: Record<string, string> = {};
-      headers.forEach((h, i) => {
-        row[h] = values[i] || '';
-      });
-      return row;
-    });
-
-    // 컬럼 분석
-    const columns: DataColumn[] = headers.map(header => {
-      const samples = rows.slice(0, 3).map(r => r[header]);
-      const headerLower = header.toLowerCase();
-
-      return {
-        name: header,
-        type: inferColumnType(samples),
-        samples,
-        isId: headerLower.endsWith('_id') || headerLower === 'id',
-        isForeignKey: headerLower.endsWith('_id') && !headerLower.startsWith(fileName.replace('.csv', '').toLowerCase()),
-      };
-    });
-
-    // ID 필드 찾기
-    const idField = columns.find(c => c.isId && !c.isForeignKey)?.name;
-
-    const newSource: DataSource = {
-      id: `ds_${Date.now()}`,
-      name: fileName.replace('.csv', ''),
-      fileName,
-      columns,
-      rows,
-      idField,
-      level: dataSources.length, // 새로 추가되면 최상위 레벨
-    };
-
-    setDataSources(prev => [...prev, newSource]);
-  };
-
-  // 컬럼 타입 추론
-  const inferColumnType = (samples: string[]): DataColumn['type'] => {
-    const nonEmpty = samples.filter(s => s && s.length > 0);
-    if (nonEmpty.length === 0) return 'unknown';
-    if (nonEmpty.every(s => !isNaN(Number(s)))) return 'number';
-    if (nonEmpty.every(s => !isNaN(Date.parse(s)))) return 'date';
-    if (nonEmpty.every(s => ['true', 'false', '1', '0'].includes(s.toLowerCase()))) return 'boolean';
-    return 'string';
-  };
-
-  // ID 필드 설정
+  // ID 필드 설정 (로컬만 - DB 반영 없음)
   const setIdField = (sourceId: string, fieldName: string) => {
     setDataSources(prev => prev.map(ds => {
       if (ds.id === sourceId) {
@@ -228,12 +205,6 @@ export default function OntologyManager() {
     setMappings(prev => prev.filter(m => m.id !== mappingId));
   };
 
-  // 데이터소스 삭제
-  const deleteDataSource = (sourceId: string) => {
-    setDataSources(prev => prev.filter(ds => ds.id !== sourceId));
-    setMappings(prev => prev.filter(m => m.sourceId !== sourceId && m.targetId !== sourceId));
-  };
-
   // 특정 소스에 연결된 매핑 찾기
   const getMappingsForSource = (sourceId: string) => {
     return mappings.filter(m => m.sourceId === sourceId || m.targetId === sourceId);
@@ -246,6 +217,31 @@ export default function OntologyManager() {
       return dataSources.find(ds => ds.id === mapping.targetId);
     }
     return undefined;
+  };
+
+  // 필드 타입 색상
+  const getFieldTypeColor = (type: string) => {
+    switch (type) {
+      case 'number': return '#3b82f6';
+      case 'string': return '#10b981';
+      case 'boolean': return '#f59e0b';
+      case 'object': return '#8b5cf6';
+      case 'array': return '#ec4899';
+      case 'date': return '#06b6d4';
+      default: return '#6b7280';
+    }
+  };
+
+  // 매핑 타입 라벨
+  const getMappingTypeLabel = (type?: string) => {
+    switch (type) {
+      case 'timeseries': return '시계열';
+      case 'status': return '상태';
+      case 'event': return '이벤트';
+      case 'label': return '라벨';
+      case 'text_to_number': return '변환';
+      default: return null;
+    }
   };
 
   // 로그인 필요 체크
@@ -262,17 +258,32 @@ export default function OntologyManager() {
     );
   }
 
+  if (loading) {
+    return (
+      <div className="empty-state">
+        <Loader2 size={48} className="spinning" />
+        <h3>데이터 로딩 중...</h3>
+      </div>
+    );
+  }
+
   return (
     <div className="ontology-manager-v2">
-      {/* 상단: 데이터소스 추가 */}
+      {/* 상단: 데이터소스 헤더 */}
       <section className="card upload-section-compact">
         <div className="upload-header">
           <h3><Database size={18} /> 데이터 소스</h3>
-          <label className="btn btn-primary btn-sm">
-            <Plus size={16} /> CSV 추가
-            <input type="file" accept=".csv" onChange={handleFileUpload} hidden />
-          </label>
+          <div className="header-actions">
+            <span className="source-count-badge">{dataSources.length}개 연결됨</span>
+            <button className="btn btn-secondary btn-sm" onClick={loadData}>
+              <RefreshCw size={14} /> 새로고침
+            </button>
+          </div>
         </div>
+        <p className="section-desc">
+          API 연결 페이지에서 설정한 데이터 소스와 필드 구조입니다.
+          PK/FK 설정은 API 연결 페이지의 필드 설정에서 변경할 수 있습니다.
+        </p>
       </section>
 
       {/* 데이터소스 카드 레이아웃 - 레벨별 표시 */}
@@ -280,6 +291,7 @@ export default function OntologyManager() {
         {sortedSources.map((source, idx) => {
           const parentSource = getParentSource(source.id);
           const sourceMappings = getMappingsForSource(source.id);
+          const selectedColumns = source.columns.filter(c => c.samples.length > 0 || c.isId || c.isForeignKey);
 
           return (
             <div key={source.id} className="source-flow-item">
@@ -296,22 +308,17 @@ export default function OntologyManager() {
                   <div className="source-info">
                     <FileSpreadsheet size={16} />
                     <span className="source-name">{source.name}</span>
-                    <span className="source-count">{source.rows.length}건</span>
+                    <span className={`source-status-badge ${source.status}`}>
+                      {source.status === 'connected' ? '연결됨' : source.status}
+                    </span>
                   </div>
                   <div className="source-actions">
                     <button
                       className="btn-icon-sm"
                       onClick={() => setPreviewSource(source)}
-                      title="미리보기"
+                      title="필드 상세"
                     >
                       <Eye size={14} />
-                    </button>
-                    <button
-                      className="btn-icon-sm danger"
-                      onClick={() => deleteDataSource(source.id)}
-                      title="삭제"
-                    >
-                      <Trash2 size={14} />
                     </button>
                   </div>
                 </div>
@@ -332,18 +339,30 @@ export default function OntologyManager() {
 
                 {/* 필드 목록 */}
                 <div className="source-fields">
-                  {source.columns.slice(0, 4).map(col => (
-                    <div
-                      key={col.name}
-                      className={`field-chip ${col.isId ? 'id' : ''} ${col.isForeignKey ? 'fk' : ''}`}
-                    >
-                      {col.name}
-                      {col.isId && <span className="field-badge">PK</span>}
-                      {col.isForeignKey && <span className="field-badge fk">FK</span>}
-                    </div>
-                  ))}
-                  {source.columns.length > 4 && (
-                    <div className="field-chip more">+{source.columns.length - 4}</div>
+                  {selectedColumns.slice(0, 5).map(col => {
+                    const typeLabel = getMappingTypeLabel(col.mappingType);
+                    return (
+                      <div
+                        key={col.name}
+                        className={`field-chip ${col.isId ? 'id' : ''} ${col.isForeignKey ? 'fk' : ''}`}
+                      >
+                        <span
+                          className="field-type-dot"
+                          style={{ background: getFieldTypeColor(col.type) }}
+                          title={col.type}
+                        />
+                        <span className="field-name-text">{col.name}</span>
+                        {col.isId && <span className="field-badge">PK</span>}
+                        {col.isForeignKey && <span className="field-badge fk">FK</span>}
+                        {typeLabel && <span className="field-badge mapping">{typeLabel}</span>}
+                      </div>
+                    );
+                  })}
+                  {selectedColumns.length > 5 && (
+                    <div className="field-chip more">+{selectedColumns.length - 5}</div>
+                  )}
+                  {selectedColumns.length === 0 && (
+                    <div className="no-fields">선택된 필드 없음</div>
                   )}
                 </div>
 
@@ -375,7 +394,8 @@ export default function OntologyManager() {
         {dataSources.length === 0 && (
           <div className="empty-sources">
             <Database size={32} />
-            <p>CSV 파일을 추가하여 데이터 소스를 등록하세요</p>
+            <p>연결된 데이터 소스가 없습니다</p>
+            <p className="empty-hint">API 연결 페이지에서 데이터 소스를 먼저 연결해주세요</p>
           </div>
         )}
       </div>
@@ -404,12 +424,16 @@ export default function OntologyManager() {
                     <span className="mapping-ds-name">{target.name}</span>
                     <span className="mapping-field">.{mapping.targetField}</span>
                   </div>
-                  <button
-                    className="btn-icon-sm danger"
-                    onClick={() => deleteMapping(mapping.id)}
-                  >
-                    <X size={14} />
-                  </button>
+                  {mapping.isAuto ? (
+                    <span className="auto-badge">자동</span>
+                  ) : (
+                    <button
+                      className="btn-icon-sm danger"
+                      onClick={() => deleteMapping(mapping.id)}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
                 </div>
               );
             })}
@@ -439,7 +463,7 @@ export default function OntologyManager() {
                     .filter(c => c.isForeignKey || c.name.toLowerCase().includes('id'))
                     .map(col => (
                       <option key={col.name} value={col.name}>
-                        {col.name} ({col.samples[0]})
+                        {col.name} {col.samples[0] ? `(${col.samples[0]})` : ''}
                       </option>
                     ))}
                 </select>
@@ -460,46 +484,12 @@ export default function OntologyManager() {
                     .filter(c => c.isId || c.name.toLowerCase().includes('id'))
                     .map(col => (
                       <option key={col.name} value={col.name}>
-                        {col.name} ({col.samples[0]})
+                        {col.name} {col.samples[0] ? `(${col.samples[0]})` : ''}
                       </option>
                     ))}
                 </select>
               </div>
             </div>
-
-            {/* 매칭 미리보기 */}
-            {selectedSourceField && selectedTargetField && (
-              <div className="mapping-preview">
-                <h4>매칭 미리보기</h4>
-                <div className="preview-matches">
-                  {mappingSource.rows.slice(0, 3).map((row, idx) => {
-                    const fkValue = row[selectedSourceField];
-                    const matchedRow = mappingTarget.rows.find(
-                      tr => tr[selectedTargetField] === fkValue
-                    );
-                    return (
-                      <div key={idx} className={`match-row ${matchedRow ? 'matched' : 'unmatched'}`}>
-                        <span className="match-value">{String(fkValue)}</span>
-                        <span className="match-arrow">→</span>
-                        <span className="match-result">
-                          {matchedRow ? (
-                            <>
-                              <Check size={12} />
-                              {String(Object.values(matchedRow)[1] || matchedRow[selectedTargetField])}
-                            </>
-                          ) : (
-                            <>
-                              <X size={12} />
-                              매칭 없음
-                            </>
-                          )}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
 
             <div className="modal-footer">
               <button className="btn btn-secondary" onClick={() => setShowMappingModal(false)}>
@@ -521,26 +511,47 @@ export default function OntologyManager() {
       {previewSource && (
         <div className="modal-overlay" onClick={() => setPreviewSource(null)}>
           <div className="modal modal-lg" onClick={e => e.stopPropagation()}>
-            <h2><FileSpreadsheet size={20} /> {previewSource.name}</h2>
+            <h2><FileSpreadsheet size={20} /> {previewSource.name} 필드 구조</h2>
             <div className="preview-table-wrapper">
               <table className="preview-table">
                 <thead>
                   <tr>
-                    {previewSource.columns.map(col => (
-                      <th key={col.name}>
-                        {col.name}
-                        {col.isId && <span className="th-badge">PK</span>}
-                        {col.isForeignKey && <span className="th-badge fk">FK</span>}
-                      </th>
-                    ))}
+                    <th>필드명</th>
+                    <th>타입</th>
+                    <th>데이터 용도</th>
+                    <th>키</th>
+                    <th>샘플 값</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {previewSource.rows.slice(0, 10).map((row, idx) => (
-                    <tr key={idx}>
-                      {previewSource.columns.map(col => (
-                        <td key={col.name}>{String(row[col.name] || '')}</td>
-                      ))}
+                  {previewSource.columns.map(col => (
+                    <tr key={col.name}>
+                      <td>
+                        <span className="field-name-cell">{col.name}</span>
+                      </td>
+                      <td>
+                        <span
+                          className="type-pill"
+                          style={{ background: `${getFieldTypeColor(col.type)}20`, color: getFieldTypeColor(col.type) }}
+                        >
+                          {col.type}
+                        </span>
+                      </td>
+                      <td>
+                        {getMappingTypeLabel(col.mappingType) || '-'}
+                      </td>
+                      <td>
+                        {col.isId && <span className="key-badge pk">PK</span>}
+                        {col.isForeignKey && (
+                          <span className="key-badge fk" title={col.foreignKeyTarget ? `→ ${col.foreignKeyTarget.sourceName}.${col.foreignKeyTarget.field}` : ''}>
+                            FK
+                          </span>
+                        )}
+                        {!col.isId && !col.isForeignKey && '-'}
+                      </td>
+                      <td className="sample-cell">
+                        {col.samples[0] || '-'}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -554,6 +565,524 @@ export default function OntologyManager() {
           </div>
         </div>
       )}
+
+      <style>{`
+        .ontology-manager-v2 {
+          display: flex;
+          flex-direction: column;
+          gap: 20px;
+        }
+
+        .upload-section-compact {
+          padding: 16px 20px;
+        }
+
+        .upload-header {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          margin-bottom: 8px;
+        }
+
+        .upload-header h3 {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          margin: 0;
+          font-size: 16px;
+        }
+
+        .header-actions {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+        }
+
+        .source-count-badge {
+          font-size: 12px;
+          color: var(--primary-color);
+          background: var(--primary-color)15;
+          padding: 4px 10px;
+          border-radius: 12px;
+          font-weight: 500;
+        }
+
+        .section-desc {
+          font-size: 13px;
+          color: var(--text-secondary);
+          margin: 0;
+        }
+
+        .sources-flow {
+          display: flex;
+          gap: 16px;
+          overflow-x: auto;
+          padding: 20px;
+          background: var(--bg-secondary);
+          border: 1px solid var(--border-color);
+          border-radius: 12px;
+        }
+
+        .source-flow-item {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+        }
+
+        .flow-connector {
+          color: var(--text-tertiary);
+        }
+
+        .source-card {
+          min-width: 280px;
+          background: var(--bg-primary);
+          border: 2px solid var(--border-color);
+          border-radius: 12px;
+          padding: 16px;
+          transition: all 0.2s ease;
+        }
+
+        .source-card:hover {
+          border-color: var(--primary-color)50;
+          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+        }
+
+        .source-card.connected {
+          border-color: var(--primary-color);
+        }
+
+        .source-card-header {
+          display: flex;
+          justify-content: space-between;
+          align-items: flex-start;
+          margin-bottom: 12px;
+        }
+
+        .source-info {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+
+        .source-name {
+          font-weight: 600;
+          font-size: 15px;
+        }
+
+        .source-status-badge {
+          font-size: 10px;
+          padding: 2px 8px;
+          border-radius: 10px;
+          background: var(--bg-tertiary);
+          font-weight: 500;
+        }
+
+        .source-status-badge.connected {
+          background: #10b98120;
+          color: #10b981;
+        }
+
+        .source-actions {
+          display: flex;
+          gap: 4px;
+        }
+
+        .btn-icon-sm {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 28px;
+          height: 28px;
+          border: none;
+          background: var(--bg-tertiary);
+          border-radius: 6px;
+          cursor: pointer;
+          color: var(--text-secondary);
+          transition: all 0.15s ease;
+        }
+
+        .btn-icon-sm:hover {
+          background: var(--bg-secondary);
+          color: var(--primary-color);
+        }
+
+        .btn-icon-sm.danger:hover {
+          background: #ef444420;
+          color: #ef4444;
+        }
+
+        .source-id-field {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          margin-bottom: 12px;
+          padding: 10px 12px;
+          background: var(--bg-tertiary);
+          border-radius: 8px;
+        }
+
+        .field-label {
+          font-size: 12px;
+          color: var(--text-tertiary);
+          font-weight: 500;
+        }
+
+        .source-id-field select {
+          flex: 1;
+          padding: 4px 8px;
+          border: 1px solid var(--border-color);
+          border-radius: 4px;
+          background: var(--bg-primary);
+          font-size: 12px;
+        }
+
+        .source-fields {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+
+        .field-chip {
+          display: flex;
+          align-items: center;
+          gap: 5px;
+          padding: 5px 10px;
+          background: var(--bg-tertiary);
+          border-radius: 6px;
+          font-size: 12px;
+          border: 1px solid transparent;
+        }
+
+        .field-chip.id {
+          background: #3b82f615;
+          border-color: #3b82f640;
+        }
+
+        .field-chip.fk {
+          background: #f59e0b15;
+          border-color: #f59e0b40;
+        }
+
+        .field-type-dot {
+          width: 8px;
+          height: 8px;
+          border-radius: 50%;
+          flex-shrink: 0;
+        }
+
+        .field-name-text {
+          max-width: 100px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+
+        .field-badge {
+          font-size: 9px;
+          padding: 2px 5px;
+          border-radius: 4px;
+          background: var(--primary-color);
+          color: white;
+          font-weight: 600;
+        }
+
+        .field-badge.fk {
+          background: #f59e0b;
+        }
+
+        .field-badge.mapping {
+          background: #8b5cf6;
+        }
+
+        .field-chip.more {
+          background: var(--bg-secondary);
+          color: var(--text-tertiary);
+          font-weight: 500;
+        }
+
+        .no-fields {
+          font-size: 12px;
+          color: var(--text-tertiary);
+          font-style: italic;
+        }
+
+        .mapping-info {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          margin-top: 12px;
+          padding-top: 12px;
+          border-top: 1px solid var(--border-color);
+          font-size: 12px;
+          color: var(--primary-color);
+          font-weight: 500;
+        }
+
+        .btn-link-sources {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 36px;
+          height: 36px;
+          border: 2px dashed var(--border-color);
+          background: transparent;
+          border-radius: 8px;
+          cursor: pointer;
+          color: var(--text-tertiary);
+          transition: all 0.15s ease;
+        }
+
+        .btn-link-sources:hover {
+          border-color: var(--primary-color);
+          color: var(--primary-color);
+          background: var(--primary-color)10;
+        }
+
+        .empty-sources {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          padding: 40px;
+          color: var(--text-tertiary);
+          text-align: center;
+          width: 100%;
+        }
+
+        .empty-sources p {
+          margin: 8px 0 0;
+        }
+
+        .empty-hint {
+          font-size: 12px;
+          opacity: 0.7;
+        }
+
+        .mappings-section {
+          padding: 16px 20px;
+        }
+
+        .mappings-section h3 {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          margin: 0 0 16px;
+          font-size: 15px;
+        }
+
+        .mappings-list {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+
+        .mapping-item {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          padding: 12px 16px;
+          background: var(--bg-tertiary);
+          border-radius: 8px;
+        }
+
+        .mapping-source,
+        .mapping-target {
+          display: flex;
+          align-items: center;
+        }
+
+        .mapping-ds-name {
+          font-weight: 600;
+          font-size: 13px;
+        }
+
+        .mapping-field {
+          font-size: 12px;
+          color: var(--text-secondary);
+        }
+
+        .mapping-arrow {
+          display: flex;
+          color: var(--primary-color);
+        }
+
+        .auto-badge {
+          font-size: 10px;
+          padding: 3px 8px;
+          border-radius: 10px;
+          background: #10b98120;
+          color: #10b981;
+          font-weight: 500;
+          margin-left: auto;
+        }
+
+        .modal-overlay {
+          position: fixed;
+          inset: 0;
+          background: rgba(0, 0, 0, 0.5);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          z-index: 1000;
+        }
+
+        .modal {
+          background: var(--bg-secondary);
+          border-radius: 12px;
+          padding: 24px;
+          max-width: 500px;
+          width: 90%;
+          max-height: 80vh;
+          overflow-y: auto;
+        }
+
+        .modal-lg {
+          max-width: 800px;
+        }
+
+        .modal h2 {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          margin: 0 0 8px;
+          font-size: 18px;
+        }
+
+        .modal-desc {
+          color: var(--text-secondary);
+          margin-bottom: 20px;
+        }
+
+        .mapping-field-select {
+          display: flex;
+          align-items: flex-end;
+          gap: 16px;
+          margin-bottom: 20px;
+        }
+
+        .field-select-group {
+          flex: 1;
+        }
+
+        .field-select-group label {
+          display: block;
+          font-size: 12px;
+          font-weight: 500;
+          margin-bottom: 6px;
+        }
+
+        .field-select-group select {
+          width: 100%;
+          padding: 10px 12px;
+          border: 1px solid var(--border-color);
+          border-radius: 8px;
+          background: var(--bg-primary);
+          font-size: 13px;
+        }
+
+        .field-select-arrow {
+          color: var(--text-tertiary);
+          padding-bottom: 8px;
+        }
+
+        .modal-footer {
+          display: flex;
+          justify-content: flex-end;
+          gap: 8px;
+          margin-top: 20px;
+          padding-top: 16px;
+          border-top: 1px solid var(--border-color);
+        }
+
+        .preview-table-wrapper {
+          overflow-x: auto;
+          margin: 16px 0;
+        }
+
+        .preview-table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 13px;
+        }
+
+        .preview-table th,
+        .preview-table td {
+          padding: 10px 12px;
+          text-align: left;
+          border-bottom: 1px solid var(--border-color);
+        }
+
+        .preview-table th {
+          background: var(--bg-tertiary);
+          font-weight: 600;
+          font-size: 12px;
+        }
+
+        .field-name-cell {
+          font-weight: 500;
+        }
+
+        .type-pill {
+          display: inline-block;
+          padding: 3px 10px;
+          border-radius: 10px;
+          font-size: 11px;
+          font-weight: 500;
+        }
+
+        .key-badge {
+          display: inline-block;
+          padding: 2px 6px;
+          border-radius: 4px;
+          font-size: 10px;
+          font-weight: 600;
+          margin-right: 4px;
+        }
+
+        .key-badge.pk {
+          background: #3b82f620;
+          color: #3b82f6;
+        }
+
+        .key-badge.fk {
+          background: #f59e0b20;
+          color: #f59e0b;
+        }
+
+        .sample-cell {
+          color: var(--text-secondary);
+          font-family: monospace;
+          font-size: 12px;
+          max-width: 200px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+
+        .empty-state {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          padding: 60px 20px;
+          text-align: center;
+          color: var(--text-secondary);
+        }
+
+        .empty-state h3 {
+          margin: 16px 0 8px;
+        }
+
+        .spinning {
+          animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
+        }
+      `}</style>
     </div>
   );
 }
