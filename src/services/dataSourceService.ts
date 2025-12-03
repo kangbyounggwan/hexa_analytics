@@ -1042,3 +1042,206 @@ export async function getFieldConfigurations(sourceId: string): Promise<Analysis
     sampleValue: f.sampleValue,
   }));
 }
+
+// ============================================
+// LLM 컨텍스트 생성
+// ============================================
+
+export interface DataSourceContextItem {
+  id: string;
+  name: string;
+  url: string;
+  method: string;
+  status: 'connected' | 'disconnected' | 'error';
+  lastSync: string | null;
+  dataCount: number;
+  fetchInterval: number;
+  dataPath: string;
+  fields: Array<{
+    key: string;
+    type: string;
+    mappingType: string;
+    isPrimaryKey: boolean;
+    sampleValue: unknown;
+    foreignKey?: {
+      targetSourceId: string;
+      targetSourceName?: string;
+      targetField: string;
+    };
+  }>;
+  sampleData: unknown[] | null;
+  relationships: Array<{
+    field: string;
+    targetSource: string;
+    targetField: string;
+  }>;
+}
+
+export interface DataSourceContext {
+  totalSources: number;
+  connectedSources: number;
+  sources: DataSourceContextItem[];
+  generatedAt: string;
+}
+
+/**
+ * LLM에게 전달할 데이터 소스 컨텍스트 생성
+ * - 연결된 API 목록, 필드 구조, 샘플 데이터, 관계 정보 포함
+ */
+export async function getDataSourceContext(userId: string): Promise<DataSourceContext> {
+  const t0 = performance.now();
+  console.log('[getDataSourceContext] START');
+
+  // 1. 모든 데이터 소스 조회
+  const sources = await getDataSources(userId);
+
+  // 2. 각 소스별 상세 정보 수집 (병렬 처리)
+  const contextItems = await Promise.all(
+    sources.map(async (source): Promise<DataSourceContextItem> => {
+      // 필드 설정 조회
+      const fields = await getFieldConfigurations(source.id);
+
+      // 데이터 개수 조회
+      let dataCount = 0;
+      try {
+        dataCount = await getEntityTimeSeriesCount(source.id);
+      } catch {
+        console.warn(`[getDataSourceContext] Failed to get count for ${source.id}`);
+      }
+
+      // 샘플 데이터 조회 (원본 API 응답에서)
+      let sampleData: unknown[] | null = null;
+      try {
+        const rawResponse = await getRawApiResponse(source.id);
+        if (rawResponse?.responseBody) {
+          // dataPath를 따라 데이터 추출
+          let data = rawResponse.responseBody;
+          if (source.dataPath) {
+            const paths = source.dataPath.split('.');
+            for (const path of paths) {
+              if (data && typeof data === 'object' && path in (data as Record<string, unknown>)) {
+                data = (data as Record<string, unknown>)[path] as Record<string, unknown>;
+              }
+            }
+          }
+          // 배열이면 처음 2개만
+          if (Array.isArray(data)) {
+            sampleData = data.slice(0, 2);
+          } else if (data) {
+            sampleData = [data];
+          }
+        }
+      } catch {
+        console.warn(`[getDataSourceContext] Failed to get sample for ${source.id}`);
+      }
+
+      // 관계(Foreign Key) 정보 추출
+      const relationships = fields
+        .filter(f => f.foreignKey)
+        .map(f => ({
+          field: f.key,
+          targetSource: f.foreignKey!.targetSourceName || f.foreignKey!.targetSourceId,
+          targetField: f.foreignKey!.targetField,
+        }));
+
+      return {
+        id: source.id,
+        name: source.name,
+        url: source.url,
+        method: source.method,
+        status: source.status as 'connected' | 'disconnected' | 'error',
+        lastSync: source.lastSync || null,
+        dataCount,
+        fetchInterval: source.interval,
+        dataPath: source.dataPath,
+        fields: fields.map(f => ({
+          key: f.key,
+          type: f.type,
+          mappingType: f.mappingType || 'none',
+          isPrimaryKey: f.isPrimaryKey || false,
+          sampleValue: f.sampleValue,
+          foreignKey: f.foreignKey,
+        })),
+        sampleData,
+        relationships,
+      };
+    })
+  );
+
+  const context: DataSourceContext = {
+    totalSources: sources.length,
+    connectedSources: sources.filter(s => s.status === 'connected').length,
+    sources: contextItems,
+    generatedAt: new Date().toISOString(),
+  };
+
+  console.log(`[getDataSourceContext] DONE in ${(performance.now() - t0).toFixed(0)}ms`);
+  return context;
+}
+
+/**
+ * LLM System Prompt용 마크다운 포맷 생성
+ */
+export function formatContextForLLM(context: DataSourceContext): string {
+  if (context.totalSources === 0) {
+    return `## 연결된 데이터 소스
+현재 연결된 데이터 소스가 없습니다. 사용자에게 [API 연결] 메뉴에서 데이터 소스를 추가하도록 안내하세요.`;
+  }
+
+  let markdown = `## 연결된 데이터 소스 (${context.connectedSources}/${context.totalSources}개 활성)\n\n`;
+
+  for (const source of context.sources) {
+    const statusEmoji = source.status === 'connected' ? '🟢' : source.status === 'error' ? '🔴' : '⚪';
+
+    markdown += `### ${statusEmoji} ${source.name}\n`;
+    markdown += `- **ID**: \`${source.id}\`\n`;
+    markdown += `- **URL**: \`${source.method} ${source.url}\`\n`;
+    markdown += `- **상태**: ${source.status === 'connected' ? '연결됨' : source.status === 'error' ? '오류' : '비활성'}\n`;
+
+    if (source.lastSync) {
+      markdown += `- **마지막 동기화**: ${new Date(source.lastSync).toLocaleString('ko-KR')}\n`;
+    }
+
+    markdown += `- **수집 간격**: ${source.fetchInterval}초\n`;
+    markdown += `- **수집된 데이터**: ${source.dataCount.toLocaleString()}건\n`;
+
+    if (source.dataPath) {
+      markdown += `- **데이터 경로**: \`${source.dataPath}\`\n`;
+    }
+
+    // 필드 구조
+    if (source.fields.length > 0) {
+      markdown += `\n**필드 구조:**\n`;
+      markdown += `| 필드명 | 타입 | 매핑 | PK | 샘플값 |\n`;
+      markdown += `|--------|------|------|----|---------|\n`;
+
+      for (const field of source.fields) {
+        const pk = field.isPrimaryKey ? '✓' : '';
+        const sample = field.sampleValue !== undefined
+          ? String(field.sampleValue).substring(0, 20)
+          : '-';
+        markdown += `| ${field.key} | ${field.type} | ${field.mappingType} | ${pk} | ${sample} |\n`;
+      }
+    }
+
+    // 관계 정보
+    if (source.relationships.length > 0) {
+      markdown += `\n**관계 (Foreign Keys):**\n`;
+      for (const rel of source.relationships) {
+        markdown += `- \`${rel.field}\` → \`${rel.targetSource}.${rel.targetField}\`\n`;
+      }
+    }
+
+    // 샘플 데이터
+    if (source.sampleData && source.sampleData.length > 0) {
+      markdown += `\n**샘플 데이터:**\n`;
+      markdown += '```json\n';
+      markdown += JSON.stringify(source.sampleData, null, 2);
+      markdown += '\n```\n';
+    }
+
+    markdown += '\n---\n\n';
+  }
+
+  return markdown;
+}

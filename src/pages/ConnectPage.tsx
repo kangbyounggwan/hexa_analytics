@@ -4,6 +4,7 @@ import type { TimeSeriesData, DataSourceConfig, ValueMapping } from '../types';
 import DataSourceConfigForm from '../components/DataSourceConfigForm';
 import RawDataViewer from '../components/RawDataViewer';
 import FieldSelectorModal from '../components/FieldSelectorModal';
+import AssistantSidebar from '../components/AssistantSidebar';
 import { useAuth } from '../App';
 import {
   getDataSources,
@@ -71,6 +72,13 @@ export default function ConnectPage() {
       setLoading(false);
     }
   }, [user]);
+
+  // 로그인 안 된 경우 모달 표시
+  useEffect(() => {
+    if (!user) {
+      showLoginModal();
+    }
+  }, [user, showLoginModal]);
 
   // 초기 로드 및 실시간 구독
   useEffect(() => {
@@ -1034,6 +1042,7 @@ export default function ConnectPage() {
           </div>
         </div>
       </section>
+      <AssistantSidebar context="connect" />
     </div>
   );
 }

@@ -18,13 +18,23 @@ const getMcpEndpoint = () => {
 
 // 사용 가능한 모델 목록
 export const AVAILABLE_MODELS = [
-  { id: 'claude-sonnet-4-20250514', name: 'Claude Sonnet 4', description: '최신 균형 모델' },
-  { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet', description: '빠르고 효율적' },
-  { id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku', description: '가장 빠름' },
-  { id: 'claude-3-opus-20240229', name: 'Claude 3 Opus', description: '가장 강력함' },
+  { id: 'claude-sonnet-4-20250514', name: 'Claude Sonnet 4', description: '최신 균형 모델', provider: 'anthropic' },
+  { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet', description: '빠르고 효율적', provider: 'anthropic' },
+  { id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku', description: '가장 빠름', provider: 'anthropic' },
+  { id: 'claude-3-opus-20240229', name: 'Claude 3 Opus', description: '가장 강력함', provider: 'anthropic' },
+  { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', description: 'Google 최신 모델', provider: 'google' },
+  { id: 'gemini-1.5-pro', name: 'Gemini 1.5 Pro', description: 'Google 고성능', provider: 'google' },
+  { id: 'gemini-1.5-flash', name: 'Gemini 1.5 Flash', description: 'Google 빠른 응답', provider: 'google' },
 ] as const;
 
 export type ModelId = typeof AVAILABLE_MODELS[number]['id'];
+export type ModelProvider = 'anthropic' | 'google';
+
+// 모델의 provider 확인
+export function getModelProvider(modelId: ModelId): ModelProvider {
+  const model = AVAILABLE_MODELS.find(m => m.id === modelId);
+  return (model?.provider as ModelProvider) || 'anthropic';
+}
 
 // 멀티모달 콘텐츠 타입
 interface TextContent {
@@ -231,6 +241,89 @@ export async function sendMessageWithMcp(
   return data.content || '응답을 받지 못했습니다.';
 }
 
+// Gemini API 스트리밍 호출
+async function streamMessageFromGemini(
+  apiKey: string,
+  messages: ClaudeMessage[],
+  model: string,
+  onChunk: (text: string) => void,
+  systemPrompt?: string
+): Promise<void> {
+  const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${apiKey}`;
+
+  // Gemini 형식으로 메시지 변환
+  const contents = messages.map(msg => ({
+    role: msg.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: typeof msg.content === 'string' ? msg.content : '[멀티모달 콘텐츠]' }]
+  }));
+
+  const requestBody: Record<string, unknown> = {
+    contents,
+    generationConfig: {
+      temperature: 0.7,
+      maxOutputTokens: 8192,
+    }
+  };
+
+  // system prompt가 있으면 추가
+  if (systemPrompt) {
+    requestBody.systemInstruction = {
+      parts: [{ text: systemPrompt }]
+    };
+  }
+
+  const response = await fetch(GEMINI_API_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(requestBody),
+  });
+
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.error?.message || `Gemini API 오류: ${response.status}`);
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new Error('스트림을 읽을 수 없습니다.');
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+
+    // Gemini는 JSON 배열로 응답 (줄바꿈으로 구분된 JSON)
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed === '[' || trimmed === ']' || trimmed === ',') continue;
+
+      // 앞뒤 쉼표 제거
+      const cleanLine = trimmed.replace(/^,|,$/g, '');
+      if (!cleanLine) continue;
+
+      try {
+        const json = JSON.parse(cleanLine);
+        const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (text) {
+          onChunk(text);
+        }
+      } catch {
+        // JSON 파싱 실패 시 무시
+      }
+    }
+  }
+}
+
 // 스트리밍 응답 - 컨텍스트 관리 및 파일 첨부 포함
 export async function streamMessageFromClaude(
   apiKey: string,
@@ -242,7 +335,20 @@ export async function streamMessageFromClaude(
   files?: FileAttachment[],
   mcpOptions?: McpOptions
 ): Promise<void> {
-  // MCP 모드가 활성화된 경우
+  // Provider 확인
+  const provider = getModelProvider(model);
+
+  // Google Gemini 모델인 경우
+  if (provider === 'google') {
+    const geminiKey = getGeminiApiKey();
+    if (!geminiKey) {
+      throw new Error('Gemini API 키가 설정되지 않았습니다.');
+    }
+    await streamMessageFromGemini(geminiKey, messages, model, onChunk, systemPrompt);
+    return;
+  }
+
+  // MCP 모드가 활성화된 경우 (Claude만)
   if (mcpOptions?.enabled && mcpOptions.authToken) {
     try {
       const response = await sendMessageWithMcp(apiKey, messages, model, mcpOptions.authToken);
@@ -366,19 +472,16 @@ export async function streamMessageFromClaude(
 }
 
 // API 키 저장/불러오기
-const CLAUDE_API_KEY_STORAGE = 'claude-api-key';
 const CLAUDE_MODEL_STORAGE = 'claude-model';
 
-export function saveClaudeApiKey(apiKey: string): void {
-  localStorage.setItem(CLAUDE_API_KEY_STORAGE, apiKey);
-}
-
 export function getClaudeApiKey(): string | null {
-  return localStorage.getItem(CLAUDE_API_KEY_STORAGE);
+  // 환경 변수에서만 가져옴 (서비스 자체 API 키 사용)
+  return import.meta.env.VITE_CLAUDE_API_KEY || null;
 }
 
-export function removeClaudeApiKey(): void {
-  localStorage.removeItem(CLAUDE_API_KEY_STORAGE);
+export function getGeminiApiKey(): string | null {
+  // 환경 변수에서만 가져옴 (서비스 자체 API 키 사용)
+  return import.meta.env.VITE_GEMINI_API_KEY || null;
 }
 
 export function saveSelectedModel(model: ModelId): void {

@@ -193,6 +193,12 @@ body {
   height: 100vh;
   overflow: hidden;
   background: var(--bg-body);
+  transition: margin-right 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* AI 어시스턴트 사이드바 열릴 때 콘텐츠 밀기 */
+.main-content.assistant-open {
+  margin-right: 400px;
 }
 
 .main-content.no-padding {
@@ -1385,10 +1391,51 @@ body {
   border-radius: 8px;
   cursor: pointer;
   transition: all 0.2s;
+  position: relative;
 }
 
 .archive-item:hover {
   background: white;
+}
+
+.archive-item.active {
+  background: white;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.archive-item:hover .archive-delete-btn {
+  opacity: 1;
+}
+
+.archive-delete-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: all 0.2s;
+  border-radius: 4px;
+}
+
+.archive-delete-btn:hover {
+  background: var(--danger);
+  color: white;
+}
+
+.archive-empty {
+  padding: 20px 12px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
 }
 
 .archive-icon {
@@ -4085,4 +4132,418 @@ body {
 .mapping-alert-warning .btn-link-sm:hover {
   background: #d97706;
   color: white;
+}
+
+/* ============================================
+   AI 생성 분석 스타일
+   ============================================ */
+
+/* AI 분석 카드 - 고급스러운 스타일 */
+.analysis-summary-card.ai-generated {
+  background: linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%);
+  border: 2px solid rgba(139, 92, 246, 0.3);
+  border-radius: 16px;
+  box-shadow: 0 4px 20px rgba(139, 92, 246, 0.1);
+  position: relative;
+  overflow: hidden;
+}
+
+.analysis-summary-card.ai-generated::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: linear-gradient(90deg, #6366f1, #8b5cf6, #a855f7);
+}
+
+.analysis-summary-card.ai-generated h4 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #5b21b6;
+  font-weight: 700;
+}
+
+.ai-badge {
+  color: #7c3aed;
+  animation: sparkle 2s ease-in-out infinite;
+  filter: drop-shadow(0 0 4px rgba(124, 58, 237, 0.4));
+}
+
+.ai-description {
+  background: white;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border-left: 4px solid #8b5cf6;
+  margin: 12px 0;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.ai-insights-section,
+.ai-actions-section {
+  margin-top: 16px;
+}
+
+.ai-insights-section h5,
+.ai-actions-section h5 {
+  font-size: 13px;
+  font-weight: 700;
+  color: #6d28d9;
+  margin-bottom: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.ai-insights-section ul,
+.ai-actions-section ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.ai-insights-section li,
+.ai-actions-section li {
+  background: white;
+  padding: 10px 14px 10px 32px;
+  border-radius: 8px;
+  margin-bottom: 8px;
+  position: relative;
+  font-size: 13px;
+  line-height: 1.5;
+  border: 1px solid rgba(139, 92, 246, 0.15);
+}
+
+.ai-insights-section li::before {
+  content: '💡';
+  position: absolute;
+  left: 10px;
+  font-size: 14px;
+}
+
+.ai-actions-section li::before {
+  content: '✓';
+  position: absolute;
+  left: 12px;
+  color: #10b981;
+  font-weight: 700;
+}
+
+@keyframes sparkle {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.7; transform: scale(1.1); }
+}
+
+/* 공통 그라디언트 버튼 */
+.btn-gradient {
+  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+  color: white;
+  border: none;
+  box-shadow: 0 4px 15px rgba(99, 102, 241, 0.3);
+}
+
+.btn-gradient:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 20px rgba(99, 102, 241, 0.4);
+}
+
+/* 공통 카드 hover 효과 */
+.card-hover {
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.card-hover:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.12);
+}
+
+/* 보고서 페이지 AI 카드 추가 스타일 */
+.report-body .analysis-summary-card.ai-generated {
+  margin-bottom: 20px;
+}
+
+.ai-description {
+  font-size: 14px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+  margin-bottom: 16px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.6);
+  border-radius: 8px;
+}
+
+.ai-insights-section,
+.ai-actions-section {
+  margin-bottom: 12px;
+}
+
+.ai-insights-section h5,
+.ai-actions-section h5 {
+  font-size: 13px;
+  font-weight: 600;
+  color: #7c3aed;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-insights-section ul,
+.ai-actions-section ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.ai-insights-section li,
+.ai-actions-section li {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+  line-height: 1.5;
+}
+
+.ai-insights-section li::marker {
+  color: #7c3aed;
+}
+
+.ai-actions-section li::marker {
+  color: #10b981;
+}
+
+/* ===============================================
+   정적 데이터 분석 - 필드 선택 영역
+   =============================================== */
+
+.field-selector-compact {
+  padding: 16px;
+  background: var(--bg-card);
+  border-radius: 8px;
+  margin-bottom: 16px;
+  min-height: 120px;
+  border: 1px solid var(--border-light);
+}
+
+.field-selector-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.field-selector-header h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.field-selector-header .badge-sm {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 10px;
+  background: var(--primary-color);
+  color: white;
+}
+
+.field-chips-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.source-field-group {
+  padding: 10px;
+  background: var(--bg-secondary);
+  border-radius: 6px;
+  border: 1px solid var(--border-light);
+}
+
+.source-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-light);
+  cursor: pointer;
+}
+
+.source-group-header:hover {
+  color: var(--primary-color);
+}
+
+.source-selected-count {
+  font-size: 10px;
+  font-weight: 500;
+  padding: 1px 5px;
+  border-radius: 8px;
+  background: var(--primary-color);
+  color: white;
+}
+
+.source-field-count {
+  font-size: 10px;
+  font-weight: 500;
+  padding: 1px 5px;
+  border-radius: 8px;
+  background: var(--text-muted);
+  color: white;
+  margin-left: auto;
+}
+
+.field-chips-compact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.field-chip-static {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  font-size: 11px;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.field-chip-static:hover {
+  border-color: var(--primary-color);
+  background: rgba(var(--primary-rgb), 0.05);
+}
+
+.field-chip-static.selected {
+  border-width: 2px;
+  font-weight: 500;
+}
+
+.field-chip-static .color-dot-sm {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.field-type-badge {
+  font-size: 9px;
+  font-weight: 600;
+  padding: 1px 4px;
+  border-radius: 3px;
+  color: white;
+  line-height: 1;
+}
+
+.field-type-badge-sm {
+  font-size: 8px;
+  font-weight: 600;
+  padding: 1px 3px;
+  border-radius: 2px;
+  color: white;
+  line-height: 1;
+}
+
+/* 선택된 필드 컨트롤 바 */
+.selected-fields-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--border-light);
+}
+
+.field-control-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-light);
+  font-size: 11px;
+}
+
+.field-control-chip .color-dot-sm {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.field-control-chip .field-name-sm {
+  max-width: 100px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.field-control-chip .ctrl-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.field-control-chip .ctrl-btn:hover {
+  background: var(--border-light);
+  color: var(--text-primary);
+}
+
+.field-control-chip .ctrl-btn.off {
+  color: var(--text-muted);
+}
+
+.field-control-chip .ctrl-btn.remove:hover {
+  background: #fee2e2;
+  color: #ef4444;
+}
+
+/* 빈 상태 */
+.empty-state-centered {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 60px 20px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.empty-state-centered svg {
+  color: var(--text-muted);
+  opacity: 0.5;
+  margin-bottom: 16px;
+}
+
+.empty-state-centered h3 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin: 0 0 8px 0;
+}
+
+.empty-state-centered p {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin: 0;
 }

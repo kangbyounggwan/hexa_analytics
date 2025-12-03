@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { Key, Plus, Trash2, Copy, Eye, EyeOff, CheckCircle } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Key, Plus, Trash2, Copy, Eye, EyeOff, CheckCircle, LogIn } from 'lucide-react';
+import { useAuth } from '../App';
 
 interface ApiKey {
   id: string;
@@ -10,6 +11,14 @@ interface ApiKey {
 }
 
 export default function DeveloperPage() {
+  const { user, showLoginModal } = useAuth();
+
+  useEffect(() => {
+    if (!user) {
+      showLoginModal();
+    }
+  }, [user, showLoginModal]);
+
   const [apiKeys, setApiKeys] = useState<ApiKey[]>(() => {
     const saved = localStorage.getItem('api-keys');
     return saved ? JSON.parse(saved) : [];
@@ -78,6 +87,22 @@ export default function DeveloperPage() {
   const maskKey = (key: string) => {
     return key.substring(0, 6) + '•'.repeat(20) + key.substring(key.length - 4);
   };
+
+  if (!user) {
+    return (
+      <div className="page">
+        <div className="login-required-state">
+          <LogIn size={64} strokeWidth={1.5} />
+          <h2>로그인이 필요합니다</h2>
+          <p>개발자 도구를 사용하려면 먼저 로그인해 주세요.</p>
+          <button className="btn btn-primary btn-lg" onClick={showLoginModal}>
+            <LogIn size={20} />
+            로그인하기
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="page">

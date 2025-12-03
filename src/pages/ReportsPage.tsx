@@ -1,16 +1,41 @@
-import { useState } from 'react';
-import { FileText, Plus, Trash2, Download, Printer } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { FileText, Plus, Trash2, Download, Printer, LogIn, Sparkles } from 'lucide-react';
 import { useStore } from '../store/useStore';
 import { generateInsights } from '../utils/analysis';
 import { format } from 'date-fns';
 import { ko } from 'date-fns/locale';
+import { useAuth } from '../App';
+import AssistantSidebar from '../components/AssistantSidebar';
 
 export default function ReportsPage() {
+  const { user, showLoginModal } = useAuth();
   const { analyses, reports, addReport, removeReport } = useStore();
   const [showForm, setShowForm] = useState(false);
   const [selectedAnalyses, setSelectedAnalyses] = useState<string[]>([]);
   const [reportTitle, setReportTitle] = useState('');
   const [activeReport, setActiveReport] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      showLoginModal();
+    }
+  }, [user, showLoginModal]);
+
+  if (!user) {
+    return (
+      <div className="page">
+        <div className="login-required-state">
+          <LogIn size={64} strokeWidth={1.5} />
+          <h2>로그인이 필요합니다</h2>
+          <p>분석 보고서 기능을 사용하려면 먼저 로그인해 주세요.</p>
+          <button className="btn btn-primary btn-lg" onClick={showLoginModal}>
+            <LogIn size={20} />
+            로그인하기
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const handleCreateReport = () => {
     if (!reportTitle || selectedAnalyses.length === 0) return;
@@ -247,11 +272,43 @@ export default function ReportsPage() {
                     <section className="report-section">
                       <h3>분석 상세</h3>
                       {currentReportAnalyses.map(analysis => (
-                        <div key={analysis.id} className="analysis-summary-card">
-                          <h4>{analysis.sourceName}</h4>
-                          <div className="table-container">
-                            <table className="stats-table">
-                                {/* ... existing table content ... */}
+                        <div key={analysis.id} className={`analysis-summary-card ${analysis.isAiGenerated ? 'ai-generated' : ''}`}>
+                          <h4>
+                            {analysis.isAiGenerated && <Sparkles size={16} className="ai-badge" />}
+                            {analysis.sourceName}
+                          </h4>
+
+                          {/* AI 분석인 경우 인사이트 먼저 표시 */}
+                          {analysis.isAiGenerated && analysis.aiDescription && (
+                            <p className="ai-description">{analysis.aiDescription}</p>
+                          )}
+
+                          {analysis.isAiGenerated && analysis.aiInsights && analysis.aiInsights.length > 0 && (
+                            <div className="ai-insights-section">
+                              <h5>AI 인사이트</h5>
+                              <ul>
+                                {analysis.aiInsights.map((insight, i) => (
+                                  <li key={i}>{insight}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          {analysis.isAiGenerated && analysis.aiSuggestedActions && analysis.aiSuggestedActions.length > 0 && (
+                            <div className="ai-actions-section">
+                              <h5>권장 조치</h5>
+                              <ul>
+                                {analysis.aiSuggestedActions.map((action, i) => (
+                                  <li key={i}>{action}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          {/* 일반 분석인 경우 통계 표시 */}
+                          {!analysis.isAiGenerated && (
+                            <div className="table-container">
+                              <table className="stats-table">
                                 <thead>
                                   <tr>
                                     <th>지표</th>
@@ -263,10 +320,26 @@ export default function ReportsPage() {
                                     <td>평균</td>
                                     <td>{analysis.stats.mean.toFixed(2)}</td>
                                   </tr>
-                                  {/* ... rest of rows ... */}
+                                  <tr>
+                                    <td>최소</td>
+                                    <td>{analysis.stats.min.toFixed(2)}</td>
+                                  </tr>
+                                  <tr>
+                                    <td>최대</td>
+                                    <td>{analysis.stats.max.toFixed(2)}</td>
+                                  </tr>
+                                  <tr>
+                                    <td>표준편차</td>
+                                    <td>{analysis.stats.stdDev.toFixed(2)}</td>
+                                  </tr>
+                                  <tr>
+                                    <td>추세</td>
+                                    <td>{analysis.stats.trend === 'up' ? '상승' : analysis.stats.trend === 'down' ? '하락' : '안정'}</td>
+                                  </tr>
                                 </tbody>
-                            </table>
-                          </div>
+                              </table>
+                            </div>
+                          )}
                         </div>
                       ))}
                     </section>
@@ -294,6 +367,7 @@ export default function ReportsPage() {
           </main>
         </div>
       )}
+      <AssistantSidebar context="reports" />
     </div>
   );
 }

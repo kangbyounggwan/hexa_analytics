@@ -201,3 +201,83 @@ export function subscribeToChatSessions(userId: string, callback: (sessions: Cha
     supabase.removeChannel(channel);
   };
 }
+
+// ============ AI 컨텍스트용 함수 ============
+
+// 최근 N개 대화 세션과 메시지를 가져오기 (AI 컨텍스트 주입용)
+export async function getRecentConversations(userId: string, limit: number = 20): Promise<{
+  sessions: Array<{
+    id: string;
+    title: string;
+    messages: ChatMessage[];
+    created_at: string;
+  }>;
+}> {
+  // 최근 세션 가져오기
+  const { data: sessions, error: sessionsError } = await supabase
+    .from('chat_sessions')
+    .select('*')
+    .eq('user_id', userId)
+    .order('updated_at', { ascending: false })
+    .limit(limit);
+
+  if (sessionsError) throw sessionsError;
+  if (!sessions || sessions.length === 0) {
+    return { sessions: [] };
+  }
+
+  // 각 세션의 메시지 가져오기 (최근 10개씩만)
+  const sessionsWithMessages = await Promise.all(
+    sessions.map(async (session) => {
+      const { data: messages, error: messagesError } = await supabase
+        .from('chat_messages')
+        .select('*')
+        .eq('session_id', session.id)
+        .order('created_at', { ascending: false })
+        .limit(10);
+
+      if (messagesError) {
+        console.warn(`Failed to fetch messages for session ${session.id}:`, messagesError);
+        return { ...session, messages: [] };
+      }
+
+      return {
+        id: session.id,
+        title: session.title,
+        created_at: session.created_at,
+        messages: (messages || []).reverse() as ChatMessage[], // 시간순 정렬
+      };
+    })
+  );
+
+  return { sessions: sessionsWithMessages };
+}
+
+// 최근 대화를 AI 시스템 프롬프트용 문자열로 포맷팅
+export function formatConversationsForAI(conversations: Awaited<ReturnType<typeof getRecentConversations>>): string {
+  if (conversations.sessions.length === 0) {
+    return '';
+  }
+
+  let context = `\n## 이전 대화 기록 (최근 ${conversations.sessions.length}개 세션)\n\n`;
+  context += `아래는 사용자와의 이전 대화 내용입니다. 이 맥락을 참고하여 일관성 있게 답변하세요.\n\n`;
+
+  for (const session of conversations.sessions) {
+    if (session.messages.length === 0) continue;
+
+    const date = new Date(session.created_at).toLocaleDateString('ko-KR');
+    context += `### ${session.title} (${date})\n`;
+
+    for (const msg of session.messages) {
+      const role = msg.role === 'user' ? '사용자' : 'AI';
+      // 메시지가 너무 길면 요약
+      const content = msg.content.length > 500
+        ? msg.content.substring(0, 500) + '...(생략)'
+        : msg.content;
+      context += `- **${role}**: ${content}\n`;
+    }
+    context += '\n';
+  }
+
+  return context;
+}

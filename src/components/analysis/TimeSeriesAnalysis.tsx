@@ -4,10 +4,10 @@ import {
   LineChart, Line, Brush
 } from 'recharts';
 import {
-  Play, TrendingUp, TrendingDown, Minus, Loader2,
-  BarChart3, RefreshCw, Check, X, ChevronDown, ChevronUp,
+  TrendingUp, TrendingDown, Minus, Loader2,
+  BarChart3, RefreshCw, Check, X,
   Layers, Eye, EyeOff, Filter, Clock, Activity, Target,
-  Plus, Settings, GitCompare, Calculator, Sigma, ChevronRight
+  Plus, Settings, GitCompare, Calculator, Sigma, ChevronRight, Zap
 } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { useAuth } from '../../App';
@@ -16,6 +16,7 @@ import { format } from 'date-fns';
 import { ko } from 'date-fns/locale';
 import { getAllTimeSeriesTaggedData, getDataSources } from '../../services/dataSourceService';
 import type { DataSourceConfig } from '../../types';
+import { useNavigate } from 'react-router-dom';
 
 // 시계열 필드 데이터 타입
 interface TimeSeriesFieldInfo {
@@ -127,8 +128,9 @@ const CHART_COLORS = [
 ];
 
 export default function TimeSeriesAnalysis() {
-  const { addAnalysis } = useStore();
+  const { addAnalysis, analysisTemplates, incrementTemplateUsage, addTemplateExecution } = useStore();
   const { user } = useAuth();
+  const navigate = useNavigate();
 
   // 기본 상태
   const [loading, setLoading] = useState(false);
@@ -141,13 +143,11 @@ export default function TimeSeriesAnalysis() {
   const [selectedFields, setSelectedFields] = useState<SelectedFieldInfo[]>([]);
 
   // UI 상태
-  const [showFieldSelector, setShowFieldSelector] = useState(false);
   const [showStats, setShowStats] = useState(true);
   const [timeRange, setTimeRange] = useState<'all' | '1h' | '6h' | '24h' | '7d'>('all');
   const [normalizeData, setNormalizeData] = useState(false);
 
   // 분석 도구 상태
-  const [showToolSelector, setShowToolSelector] = useState(false);
   const [expandedCategory, setExpandedCategory] = useState<string | null>(null);
   const [activeTools, setActiveTools] = useState<AnalysisTool[]>([]);
   const [toolConfigModal, setToolConfigModal] = useState<{ tool: AnalysisTool; index: number } | null>(null);
@@ -236,7 +236,6 @@ export default function TimeSeriesAnalysis() {
       config: { ...defaultConfig }
     };
     setActiveTools(prev => [...prev, newTool]);
-    setShowToolSelector(false);
   };
 
   // 분석 도구 제거
@@ -592,335 +591,403 @@ export default function TimeSeriesAnalysis() {
   };
 
   return (
-    <div className="timeseries-analysis">
-      {/* 메인 컨트롤 영역 */}
-      <section className="card analysis-main-controls">
-        <div className="controls-layout">
-          {/* 왼쪽: 데이터 선택 */}
-          <div className="controls-left">
-            <div className="control-row">
-              <div className="control-item">
-                <label>
-                  <Layers size={14} />
-                  데이터 소스
-                </label>
-                <select
-                  value={selectedSource}
-                  onChange={e => {
-                    setSelectedSource(e.target.value);
-                    setSelectedFields([]);
-                  }}
-                  className="form-select"
-                >
-                  <option value="">데이터 소스 선택...</option>
-                  {connectedSources.map(source => {
-                    const fieldCount = timeseriesFields.filter(f => f.sourceId === source.id).length;
-                    return (
-                      <option key={source.id} value={source.id} disabled={fieldCount === 0}>
-                        {source.name} ({fieldCount}개 필드)
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
+    <div className="timeseries-analysis-layout">
+      {/* 왼쪽 사이드바 - 분석 도구 */}
+      <aside className="analysis-sidebar">
+        <div className="sidebar-header">
+          <h3><Settings size={16} /> 분석 도구</h3>
+        </div>
 
-              <div className="control-item">
-                <label>
-                  <Clock size={14} />
-                  시간 범위
-                </label>
-                <div className="time-range-btns">
-                  {(['all', '1h', '6h', '24h', '7d'] as const).map(range => (
-                    <button
-                      key={range}
-                      className={`time-btn ${timeRange === range ? 'active' : ''}`}
-                      onClick={() => setTimeRange(range)}
-                    >
-                      {range === 'all' ? '전체' : range}
-                    </button>
-                  ))}
+        {/* 데이터 소스 선택 */}
+        <div className="sidebar-section">
+          <label className="sidebar-label">
+            <Layers size={14} />
+            데이터 소스
+          </label>
+          <select
+            value={selectedSource}
+            onChange={e => {
+              setSelectedSource(e.target.value);
+              setSelectedFields([]);
+            }}
+            className="sidebar-select"
+          >
+            <option value="">선택...</option>
+            {connectedSources.map(source => {
+              const fieldCount = timeseriesFields.filter(f => f.sourceId === source.id).length;
+              return (
+                <option key={source.id} value={source.id} disabled={fieldCount === 0}>
+                  {source.name} ({fieldCount})
+                </option>
+              );
+            })}
+          </select>
+        </div>
+
+        {/* 시간 범위 */}
+        <div className="sidebar-section">
+          <label className="sidebar-label">
+            <Clock size={14} />
+            시간 범위
+          </label>
+          <div className="time-range-vertical">
+            {(['all', '1h', '6h', '24h', '7d'] as const).map(range => (
+              <button
+                key={range}
+                className={`time-btn-v ${timeRange === range ? 'active' : ''}`}
+                onClick={() => setTimeRange(range)}
+              >
+                {range === 'all' ? '전체' : range}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 분석 카테고리 */}
+        <div className="sidebar-section">
+          <label className="sidebar-label">
+            <Activity size={14} />
+            분석 기법
+          </label>
+          <div className="tool-categories-sidebar">
+            {ANALYSIS_CATEGORIES.map(category => {
+              const Icon = category.icon;
+              const isExpanded = expandedCategory === category.id;
+              return (
+                <div key={category.id} className="tool-category-s">
+                  <button
+                    className="category-btn"
+                    onClick={() => setExpandedCategory(isExpanded ? null : category.id)}
+                  >
+                    <Icon size={14} style={{ color: category.color }} />
+                    <span>{category.name}</span>
+                    <ChevronRight size={12} className={isExpanded ? 'rotated' : ''} />
+                  </button>
+                  {isExpanded && (
+                    <div className="category-tools-s">
+                      {category.tools.map(tool => (
+                        <button
+                          key={tool.type}
+                          className="tool-btn-s"
+                          onClick={() => addTool(category.id, tool.type, tool.name, tool.config)}
+                          title={tool.description}
+                        >
+                          <Plus size={12} />
+                          <span>{tool.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 활성 도구 목록 */}
+        {activeTools.length > 0 && (
+          <div className="sidebar-section">
+            <label className="sidebar-label">
+              <Check size={14} />
+              적용된 분석 ({activeTools.length})
+            </label>
+            <div className="active-tools-list">
+              {activeTools.map(tool => {
+                const category = ANALYSIS_CATEGORIES.find(c => c.id === tool.category);
+                return (
+                  <div
+                    key={tool.id}
+                    className="active-tool-item"
+                    style={{ borderLeftColor: category?.color || '#666' }}
+                  >
+                    <span className="tool-name-s">{tool.name}</span>
+                    <div className="tool-actions-s">
+                      {tool.config && Object.keys(tool.config).length > 0 && (
+                        <button
+                          className="tool-btn-mini"
+                          onClick={() => setToolConfigModal({ tool, index: activeTools.indexOf(tool) })}
+                          title="설정"
+                        >
+                          <Settings size={12} />
+                        </button>
+                      )}
+                      <button
+                        className="tool-btn-mini danger"
+                        onClick={() => removeTool(tool.id)}
+                        title="제거"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
+        )}
 
-          {/* 오른쪽: 분석 도구 */}
-          <div className="controls-right">
-            <div className="tool-selector-wrapper">
-              <button
-                className="btn btn-tool-add"
-                onClick={() => setShowToolSelector(!showToolSelector)}
-              >
-                <Plus size={16} />
-                분석 도구 추가
-                <ChevronDown size={14} className={showToolSelector ? 'rotated' : ''} />
-              </button>
+        {/* 옵션 */}
+        <div className="sidebar-section">
+          <label className="sidebar-label">옵션</label>
+          <label className="checkbox-option">
+            <input type="checkbox" checked={normalizeData} onChange={e => setNormalizeData(e.target.checked)} />
+            <span>데이터 정규화</span>
+          </label>
+          <label className="checkbox-option">
+            <input type="checkbox" checked={showStats} onChange={e => setShowStats(e.target.checked)} />
+            <span>통계 표시</span>
+          </label>
+        </div>
 
-              {showToolSelector && (
-                <div className="tool-dropdown">
-                  <div className="tool-dropdown-header">
-                    <span>분석 기법 선택</span>
-                  </div>
-                  <div className="tool-categories">
-                    {ANALYSIS_CATEGORIES.map(category => {
-                      const Icon = category.icon;
-                      const isExpanded = expandedCategory === category.id;
+        {/* 저장된 분석 (최근 5개) */}
+        {analysisTemplates.length > 0 && (
+          <div className="sidebar-section saved-analysis-section">
+            <label className="sidebar-label">
+              <Target size={14} />
+              저장된 분석
+            </label>
+            <div className="saved-analysis-list">
+              {analysisTemplates
+                .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+                .slice(0, 5)
+                .map(template => (
+                  <button
+                    key={template.id}
+                    className="saved-analysis-item"
+                    onClick={async () => {
+                      // 빠른 실행
+                      if (user && template.analysisType === 'field_diff' && template.config.fieldA && template.config.fieldB) {
+                        const timeseriesData = await getAllTimeSeriesTaggedData(user.id);
+                        const fieldAData = timeseriesData.find(
+                          d => d.sourceId === template.config.fieldA!.sourceId && d.fieldName === template.config.fieldA!.fieldName
+                        );
+                        const fieldBData = timeseriesData.find(
+                          d => d.sourceId === template.config.fieldB!.sourceId && d.fieldName === template.config.fieldB!.fieldName
+                        );
+
+                        if (fieldAData && fieldBData) {
+                          const resultData: Array<{ timestamp: string; value: number }> = [];
+                          fieldAData.data.forEach(aPoint => {
+                            const bPoint = fieldBData.data.find(b => b.timestamp === aPoint.timestamp);
+                            if (bPoint) {
+                              resultData.push({ timestamp: aPoint.timestamp, value: aPoint.value - bPoint.value });
+                            }
+                          });
+
+                          const values = resultData.map(d => d.value);
+                          const mean = values.reduce((a, b) => a + b, 0) / values.length;
+                          const min = Math.min(...values);
+                          const max = Math.max(...values);
+                          const variance = values.reduce((sum, v) => sum + Math.pow(v - mean, 2), 0) / values.length;
+                          const stdDev = Math.sqrt(variance);
+
+                          addTemplateExecution({
+                            id: crypto.randomUUID(),
+                            templateId: template.id,
+                            templateName: template.name,
+                            executedAt: new Date().toISOString(),
+                            resultData,
+                            stats: { mean, min, max, stdDev }
+                          });
+                          incrementTemplateUsage(template.id);
+                        }
+                      }
+                    }}
+                    title={template.description || template.name}
+                  >
+                    <Zap size={12} />
+                    <span className="saved-analysis-name">{template.name}</span>
+                  </button>
+                ))}
+            </div>
+            <button
+              className="btn btn-ghost btn-xs view-all-btn"
+              onClick={() => navigate('/analysis/archive')}
+            >
+              전체보기
+              <ChevronRight size={12} />
+            </button>
+          </div>
+        )}
+
+        {/* 액션 버튼 */}
+        <div className="sidebar-actions">
+          <button className="btn btn-secondary btn-full" onClick={handleRefresh} disabled={loading}>
+            {loading ? <Loader2 size={16} className="spinning" /> : <RefreshCw size={16} />}
+            새로고침
+          </button>
+          <button
+            className="btn btn-primary btn-full"
+            onClick={handleAnalyze}
+            disabled={selectedFields.length === 0 || analyzing}
+          >
+            {analyzing ? <Loader2 size={16} className="spinning" /> : <Plus size={16} />}
+            분석방법 저장
+          </button>
+        </div>
+      </aside>
+
+      {/* 메인 콘텐츠 영역 */}
+      <main className="analysis-main-content">
+        {/* 로딩/빈 상태 */}
+        {loading && (
+          <div className="empty-state-centered">
+            <Loader2 size={48} className="spinning" />
+            <h3>데이터 로딩 중...</h3>
+          </div>
+        )}
+
+        {!loading && timeseriesFields.length === 0 && (
+          <div className="empty-state-centered">
+            <BarChart3 size={48} />
+            <h3>시계열 필드가 없습니다</h3>
+            <p>API 연결 페이지에서 필드를 '시계열' 타입으로 설정해주세요</p>
+          </div>
+        )}
+
+        {!loading && timeseriesFields.length > 0 && (
+          <>
+            {/* 필드 선택 영역 */}
+            {selectedSource && availableFields.length > 0 && (
+              <section className="card field-selector-compact">
+                <div className="field-selector-header">
+                  <h3>
+                    <Filter size={16} />
+                    분석 필드
+                    <span className="badge-sm">{selectedFields.length}/{availableFields.length}</span>
+                  </h3>
+                  <button className="btn btn-ghost btn-xs" onClick={selectAllFields}>
+                    {selectedFields.length === availableFields.length ? '해제' : '모두'}
+                  </button>
+                </div>
+                <div className="field-chips-wrapper">
+                  <div className="field-chips-compact">
+                    {availableFields.map((field) => {
+                      const isSelected = selectedFields.some(
+                        f => f.sourceId === field.sourceId && f.fieldName === field.fieldName
+                      );
+                      const sf = selectedFields.find(
+                        f => f.sourceId === field.sourceId && f.fieldName === field.fieldName
+                      );
                       return (
-                        <div key={category.id} className="tool-category">
-                          <button
-                            className="category-header"
-                            onClick={() => setExpandedCategory(isExpanded ? null : category.id)}
-                            style={{ '--category-color': category.color } as React.CSSProperties}
-                          >
-                            <Icon size={16} style={{ color: category.color }} />
-                            <span>{category.name}</span>
-                            <ChevronRight size={14} className={isExpanded ? 'rotated' : ''} />
-                          </button>
-                          {isExpanded && (
-                            <div className="category-tools">
-                              {category.tools.map(tool => (
-                                <button
-                                  key={tool.type}
-                                  className="tool-item"
-                                  onClick={() => addTool(category.id, tool.type, tool.name, tool.config)}
-                                >
-                                  <div className="tool-info">
-                                    <span className="tool-name">{tool.name}</span>
-                                    <span className="tool-desc">{tool.description}</span>
-                                  </div>
-                                  <Plus size={14} />
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
+                        <button
+                          key={field.fieldName}
+                          className={`field-chip-sm ${isSelected ? 'selected' : ''}`}
+                          onClick={() => toggleField(field)}
+                          style={isSelected ? { borderColor: sf?.color, background: `${sf?.color}15` } : {}}
+                        >
+                          {isSelected && <span className="color-dot-sm" style={{ background: sf?.color }} />}
+                          <span>{field.fieldName}</span>
+                        </button>
                       );
                     })}
                   </div>
-                </div>
-              )}
-            </div>
 
-            <div className="action-buttons">
-              <button className="btn btn-secondary" onClick={handleRefresh} disabled={loading}>
-                {loading ? <Loader2 size={16} className="spinning" /> : <RefreshCw size={16} />}
-              </button>
-              <button
-                className="btn btn-primary"
-                onClick={handleAnalyze}
-                disabled={selectedFields.length === 0 || analyzing}
-              >
-                {analyzing ? <Loader2 size={16} className="spinning" /> : <Play size={16} />}
-                분석
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* 활성 분석 도구 표시 */}
-        {activeTools.length > 0 && (
-          <div className="active-tools-bar">
-            <span className="active-tools-label">적용된 분석:</span>
-            {activeTools.map(tool => {
-              const category = ANALYSIS_CATEGORIES.find(c => c.id === tool.category);
-              return (
-                <div
-                  key={tool.id}
-                  className="active-tool-chip"
-                  style={{ '--tool-color': category?.color || '#666' } as React.CSSProperties}
-                >
-                  <span>{tool.name}</span>
-                  {tool.config && Object.keys(tool.config).length > 0 && (
-                    <button
-                      className="tool-config-btn"
-                      onClick={() => setToolConfigModal({ tool, index: activeTools.indexOf(tool) })}
-                    >
-                      <Settings size={12} />
-                    </button>
+                  {/* 선택된 필드 컨트롤 */}
+                  {selectedFields.length > 0 && (
+                    <div className="selected-fields-bar">
+                      {selectedFields.map((sf, idx) => (
+                        <div key={`${sf.sourceId}-${sf.fieldName}`} className="field-control-chip">
+                          <span className="color-dot-sm" style={{ background: sf.color }} />
+                          <span className="field-name-sm">{sf.fieldName}</span>
+                          <button
+                            className={`ctrl-btn ${sf.visible ? '' : 'off'}`}
+                            onClick={() => toggleFieldVisibility(idx)}
+                            title={sf.visible ? '숨기기' : '표시'}
+                          >
+                            {sf.visible ? <Eye size={12} /> : <EyeOff size={12} />}
+                          </button>
+                          <button
+                            className={`ctrl-btn ${sf.yAxisId === 'right' ? 'on' : ''}`}
+                            onClick={() => toggleYAxis(idx)}
+                            title="Y축 전환"
+                          >
+                            <Target size={12} />
+                          </button>
+                          <button
+                            className="ctrl-btn remove"
+                            onClick={() => toggleField({ sourceId: sf.sourceId, sourceName: sf.sourceName, fieldName: sf.fieldName, data: [] })}
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   )}
-                  <button className="tool-remove-btn" onClick={() => removeTool(tool.id)}>
-                    <X size={12} />
-                  </button>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+              </section>
+            )}
 
-      {/* 로딩/빈 상태 */}
-      {loading && (
-        <div className="empty-state">
-          <Loader2 size={48} className="spinning" />
-          <h3>데이터 로딩 중...</h3>
-        </div>
-      )}
-
-      {!loading && timeseriesFields.length === 0 && (
-        <div className="empty-state">
-          <BarChart3 size={48} />
-          <h3>시계열 필드가 없습니다</h3>
-          <p>API 연결 페이지에서 필드를 '시계열' 타입으로 설정해주세요</p>
-        </div>
-      )}
-
-      {/* 필드 선택 영역 */}
-      {selectedSource && availableFields.length > 0 && (
-        <section className="card field-selector-section">
-          <div className="section-header" onClick={() => setShowFieldSelector(!showFieldSelector)}>
-            <h3>
-              <Filter size={18} />
-              분석 필드 선택
-              <span className="badge">{selectedFields.length}/{availableFields.length}</span>
-            </h3>
-            <button className="btn btn-ghost btn-sm">
-              {showFieldSelector ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
-            </button>
-          </div>
-
-          {showFieldSelector && (
-            <div className="field-grid">
-              <div className="field-grid-header">
-                <button className="btn btn-ghost btn-sm" onClick={selectAllFields}>
-                  {selectedFields.length === availableFields.length ? (
-                    <><X size={14} /> 모두 해제</>
-                  ) : (
-                    <><Check size={14} /> 모두 선택</>
-                  )}
-                </button>
-              </div>
-              <div className="field-chips">
-                {availableFields.map((field) => {
-                  const isSelected = selectedFields.some(
-                    f => f.sourceId === field.sourceId && f.fieldName === field.fieldName
-                  );
-                  const sf = selectedFields.find(
-                    f => f.sourceId === field.sourceId && f.fieldName === field.fieldName
-                  );
+            {/* 통계 카드 */}
+            {showStats && fieldStats.length > 0 && (
+              <section className="stats-row">
+                {fieldStats.map((stat, idx) => {
+                  const sf = selectedFields[idx];
                   return (
-                    <button
-                      key={field.fieldName}
-                      className={`field-chip ${isSelected ? 'selected' : ''}`}
-                      onClick={() => toggleField(field)}
-                      style={isSelected ? { borderColor: sf?.color, background: `${sf?.color}15` } : {}}
-                    >
-                      {isSelected && <span className="color-dot" style={{ background: sf?.color }} />}
-                      <span className="field-name">{field.fieldName}</span>
-                      <span className="field-count">{field.data.length}건</span>
-                    </button>
+                    <div key={stat.fieldName} className="stat-card-compact" style={{ borderTopColor: sf?.color }}>
+                      <div className="stat-header-row">
+                        <span className="stat-name">{stat.fieldName}</span>
+                        <span className="stat-trend-badge" style={{ color: getTrendColor(stat.trend) }}>
+                          {getTrendIcon(stat.trend)}
+                          {stat.changePercent > 0 ? '+' : ''}{stat.changePercent.toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="stat-values-row">
+                        <div className="stat-val">
+                          <span className="val-label">평균</span>
+                          <span className="val-num">{stat.mean.toFixed(1)}</span>
+                        </div>
+                        <div className="stat-val">
+                          <span className="val-label">최소</span>
+                          <span className="val-num">{stat.min.toFixed(1)}</span>
+                        </div>
+                        <div className="stat-val">
+                          <span className="val-label">최대</span>
+                          <span className="val-num">{stat.max.toFixed(1)}</span>
+                        </div>
+                        <div className="stat-val">
+                          <span className="val-label">σ</span>
+                          <span className="val-num">{stat.stdDev.toFixed(1)}</span>
+                        </div>
+                      </div>
+                    </div>
                   );
                 })}
+              </section>
+            )}
+
+            {/* 메인 차트 */}
+            {selectedFields.length > 0 && analyzedData.length > 0 ? (
+              <section className="card chart-section">
+                <div className="chart-title-bar">
+                  <h3>
+                    <BarChart3 size={16} />
+                    시계열 차트
+                    <span className="point-count">{analyzedData.length} points</span>
+                  </h3>
+                </div>
+                <div className="chart-area">
+                  <ResponsiveContainer width="100%" height={450}>
+                    {renderChart()}
+                  </ResponsiveContainer>
+                </div>
+              </section>
+            ) : selectedSource ? (
+              <div className="empty-state-centered">
+                <Filter size={48} />
+                <h3>필드를 선택하세요</h3>
+                <p>위에서 분석할 필드를 선택하면 차트가 표시됩니다</p>
               </div>
-            </div>
-          )}
-
-          {selectedFields.length > 0 && (
-            <div className="selected-fields-control">
-              {selectedFields.map((sf, idx) => (
-                <div key={`${sf.sourceId}-${sf.fieldName}`} className="selected-field-item">
-                  <span className="color-indicator" style={{ background: sf.color }} />
-                  <span className="field-label">{sf.fieldName}</span>
-                  <div className="field-actions">
-                    <button
-                      className={`btn-icon ${sf.visible ? '' : 'inactive'}`}
-                      onClick={() => toggleFieldVisibility(idx)}
-                      title={sf.visible ? '숨기기' : '표시'}
-                    >
-                      {sf.visible ? <Eye size={14} /> : <EyeOff size={14} />}
-                    </button>
-                    <button
-                      className={`btn-icon ${sf.yAxisId === 'right' ? 'active' : ''}`}
-                      onClick={() => toggleYAxis(idx)}
-                      title={`Y축: ${sf.yAxisId === 'left' ? '왼쪽' : '오른쪽'}`}
-                    >
-                      <Target size={14} />
-                    </button>
-                    <button
-                      className="btn-icon danger"
-                      onClick={() => toggleField({ sourceId: sf.sourceId, sourceName: sf.sourceName, fieldName: sf.fieldName, data: [] })}
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* 통계 카드 */}
-      {showStats && fieldStats.length > 0 && (
-        <section className="stats-cards-section">
-          <div className="section-header">
-            <h3><Activity size={18} /> 필드별 통계</h3>
-            <button className="btn btn-ghost btn-sm" onClick={() => setShowStats(!showStats)}>
-              접기
-            </button>
-          </div>
-          <div className="stats-cards-grid">
-            {fieldStats.map((stat, idx) => {
-              const sf = selectedFields[idx];
-              return (
-                <div key={stat.fieldName} className="stat-card-new" style={{ borderTopColor: sf?.color }}>
-                  <div className="stat-card-header">
-                    <span className="stat-field-name">{stat.fieldName}</span>
-                    <span className="stat-trend" style={{ color: getTrendColor(stat.trend) }}>
-                      {getTrendIcon(stat.trend)}
-                      {stat.changePercent > 0 ? '+' : ''}{stat.changePercent.toFixed(1)}%
-                    </span>
-                  </div>
-                  <div className="stat-card-body">
-                    <div className="stat-item">
-                      <span className="stat-label">평균</span>
-                      <span className="stat-value">{stat.mean.toFixed(2)}</span>
-                    </div>
-                    <div className="stat-item">
-                      <span className="stat-label">최소</span>
-                      <span className="stat-value">{stat.min.toFixed(2)}</span>
-                    </div>
-                    <div className="stat-item">
-                      <span className="stat-label">최대</span>
-                      <span className="stat-value">{stat.max.toFixed(2)}</span>
-                    </div>
-                    <div className="stat-item">
-                      <span className="stat-label">표준편차</span>
-                      <span className="stat-value">{stat.stdDev.toFixed(2)}</span>
-                    </div>
-                  </div>
-                  <div className="stat-card-footer">
-                    <span className="data-count">{stat.dataCount}개 데이터</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* 메인 차트 */}
-      {selectedFields.length > 0 && analyzedData.length > 0 && (
-        <section className="card chart-section-main">
-          <div className="chart-header">
-            <h3>
-              <BarChart3 size={18} />
-              시계열 분석 차트
-              <span className="data-info">({analyzedData.length}개 포인트)</span>
-            </h3>
-            <div className="chart-controls">
-              <label className="checkbox-label">
-                <input type="checkbox" checked={normalizeData} onChange={e => setNormalizeData(e.target.checked)} />
-                정규화
-              </label>
-            </div>
-          </div>
-          <div className="chart-container-large">
-            <ResponsiveContainer width="100%" height={400}>
-              {renderChart()}
-            </ResponsiveContainer>
-          </div>
-        </section>
-      )}
+            ) : (
+              <div className="empty-state-centered">
+                <Layers size={48} />
+                <h3>데이터 소스를 선택하세요</h3>
+                <p>왼쪽 사이드바에서 분석할 데이터 소스를 선택하세요</p>
+              </div>
+            )}
+          </>
+        )}
+      </main>
 
       {/* 도구 설정 모달 */}
       {toolConfigModal && (
@@ -991,93 +1058,644 @@ export default function TimeSeriesAnalysis() {
       )}
 
       <style>{`
-        .timeseries-analysis {
+        /* 메인 레이아웃 */
+        .timeseries-analysis-layout {
           display: flex;
-          flex-direction: column;
-          gap: 20px;
-        }
-
-        .analysis-main-controls {
-          padding: 16px 20px;
-        }
-
-        .controls-layout {
-          display: flex;
-          justify-content: space-between;
-          align-items: flex-start;
           gap: 24px;
-          flex-wrap: wrap;
+          min-height: calc(100vh - 220px);
         }
 
-        .controls-left {
-          flex: 1;
-          min-width: 300px;
-        }
-
-        .control-row {
-          display: flex;
-          gap: 20px;
-          flex-wrap: wrap;
-        }
-
-        .control-item {
+        /* 왼쪽 사이드바 */
+        .analysis-sidebar {
+          width: 280px;
+          flex-shrink: 0;
+          background: linear-gradient(180deg, var(--bg-card) 0%, var(--bg-body) 100%);
+          border: 1px solid var(--border-medium);
+          border-radius: 16px;
           display: flex;
           flex-direction: column;
-          gap: 6px;
+          box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+          position: sticky;
+          top: 24px;
+          height: calc(100vh - 180px);
+          overflow-y: auto;
+          align-self: flex-start;
         }
 
-        .control-item label {
+        .sidebar-header {
+          padding: 20px;
+          border-bottom: 1px solid var(--border-light);
+          background: linear-gradient(135deg, var(--primary) 0%, #8b5cf6 100%);
+          color: white;
+        }
+
+        .sidebar-header h3 {
           display: flex;
           align-items: center;
-          gap: 6px;
-          font-size: 12px;
-          font-weight: 500;
-          color: var(--text-secondary);
+          gap: 10px;
+          margin: 0;
+          font-size: 15px;
+          font-weight: 600;
         }
 
-        .control-item .form-select {
-          min-width: 200px;
+        .sidebar-section {
+          padding: 16px 20px;
+          border-bottom: 1px solid var(--border-light);
         }
 
-        .time-range-btns {
+        .sidebar-label {
           display: flex;
-          gap: 2px;
-          background: var(--bg-tertiary);
-          padding: 3px;
-          border-radius: 8px;
+          align-items: center;
+          gap: 8px;
+          font-size: 12px;
+          font-weight: 700;
+          color: var(--text-main);
+          text-transform: uppercase;
+          letter-spacing: 0.5px;
+          margin-bottom: 12px;
         }
 
-        .time-btn {
-          padding: 6px 12px;
-          border: none;
-          background: transparent;
-          border-radius: 6px;
-          font-size: 12px;
+        .sidebar-select {
+          width: 100%;
+          padding: 12px 14px;
+          border: 2px solid var(--border-light);
+          border-radius: 10px;
+          background: var(--bg-card);
+          font-size: 14px;
           font-weight: 500;
           cursor: pointer;
+          transition: all 0.2s ease;
+        }
+
+        .sidebar-select:hover {
+          border-color: var(--primary-light);
+        }
+
+        .sidebar-select:focus {
+          outline: none;
+          border-color: var(--primary);
+          box-shadow: 0 0 0 3px var(--primary-light);
+        }
+
+        /* 시간 범위 버튼 */
+        .time-range-vertical {
+          display: grid;
+          grid-template-columns: repeat(5, 1fr);
+          gap: 6px;
+        }
+
+        .time-btn-v {
+          padding: 10px 6px;
+          border: 2px solid var(--border-light);
+          background: var(--bg-card);
+          border-radius: 8px;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: all 0.2s ease;
+          text-align: center;
+        }
+
+        .time-btn-v:hover {
+          border-color: var(--primary);
+          background: var(--primary-bg);
+        }
+
+        .time-btn-v.active {
+          background: linear-gradient(135deg, var(--primary) 0%, #8b5cf6 100%);
+          color: white;
+          border-color: transparent;
+          box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3);
+        }
+
+        /* 분석 카테고리 (사이드바) */
+        .tool-categories-sidebar {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+
+        .tool-category-s {
+          border-radius: 10px;
+          overflow: hidden;
+          background: var(--bg-card);
+          border: 1px solid var(--border-light);
+        }
+
+        .category-btn {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          width: 100%;
+          padding: 12px 14px;
+          border: none;
+          background: transparent;
+          cursor: pointer;
+          font-size: 13px;
+          font-weight: 600;
+          transition: all 0.2s ease;
+        }
+
+        .category-btn:hover {
+          background: var(--primary-bg);
+        }
+
+        .category-btn > span {
+          flex: 1;
+          text-align: left;
+        }
+
+        .category-btn .rotated {
+          transform: rotate(90deg);
+          transition: transform 0.2s ease;
+        }
+
+        .category-tools-s {
+          padding: 8px 12px 12px 40px;
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+          background: rgba(0, 0, 0, 0.02);
+          border-top: 1px solid var(--border-light);
+        }
+
+        .tool-btn-s {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 10px 12px;
+          border: none;
+          background: var(--bg-card);
+          cursor: pointer;
+          font-size: 11px;
+          border-radius: 4px;
           color: var(--text-secondary);
           transition: all 0.15s ease;
         }
 
-        .time-btn:hover {
-          background: var(--bg-secondary);
+        .tool-btn-s:hover {
+          background: var(--primary-bg);
+          color: var(--primary);
+          border-radius: 8px;
         }
 
-        .time-btn.active {
-          background: var(--primary-color);
+        /* 활성 도구 리스트 */
+        .active-tools-list {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+
+        .active-tool-item {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 10px 12px;
+          background: var(--bg-card);
+          border-radius: 8px;
+          border-left: 4px solid;
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+        }
+
+        .tool-name-s {
+          font-size: 13px;
+          font-weight: 600;
+        }
+
+        .tool-actions-s {
+          display: flex;
+          gap: 6px;
+        }
+
+        .tool-btn-mini {
+          width: 26px;
+          height: 26px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          border: none;
+          background: var(--bg-body);
+          border-radius: 6px;
+          cursor: pointer;
+          color: var(--text-secondary);
+          transition: all 0.2s ease;
+        }
+
+        .tool-btn-mini:hover {
+          background: var(--primary);
+          color: white;
+          transform: scale(1.05);
+        }
+
+        .tool-btn-mini.danger:hover {
+          background: var(--danger);
+        }
+
+        /* 옵션 체크박스 */
+        .checkbox-option {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          padding: 10px 12px;
+          font-size: 13px;
+          cursor: pointer;
+          background: var(--bg-card);
+          border-radius: 8px;
+          margin-bottom: 6px;
+          transition: all 0.2s ease;
+        }
+
+        .checkbox-option:hover {
+          background: var(--primary-bg);
+        }
+
+        .checkbox-option input {
+          width: 18px;
+          height: 18px;
+          accent-color: var(--primary);
+        }
+
+        /* 저장된 분석 섹션 */
+        .saved-analysis-section {
+          background: linear-gradient(135deg, rgba(99, 102, 241, 0.05) 0%, rgba(139, 92, 246, 0.05) 100%);
+        }
+
+        .saved-analysis-list {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+
+        .saved-analysis-item {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          width: 100%;
+          padding: 10px 12px;
+          border: 1px solid var(--border-light);
+          background: var(--bg-card);
+          border-radius: 8px;
+          cursor: pointer;
+          transition: all 0.2s ease;
+          text-align: left;
+        }
+
+        .saved-analysis-item:hover {
+          border-color: var(--primary);
+          background: var(--primary-bg);
+          transform: translateX(2px);
+        }
+
+        .saved-analysis-item svg {
+          color: #f59e0b;
+          flex-shrink: 0;
+        }
+
+        .saved-analysis-name {
+          font-size: 12px;
+          font-weight: 500;
+          color: var(--text-main);
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+
+        .view-all-btn {
+          margin-top: 8px;
+          width: 100%;
+          justify-content: center;
+          gap: 4px;
+          color: var(--primary);
+        }
+
+        .view-all-btn:hover {
+          background: var(--primary-bg);
+        }
+
+        /* 사이드바 액션 버튼 */
+        .sidebar-actions {
+          padding: 20px;
+          margin-top: auto;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          background: var(--bg-body);
+          border-top: 1px solid var(--border-light);
+        }
+
+        .btn-full {
+          width: 100%;
+          justify-content: center;
+          padding: 14px 20px;
+          font-size: 14px;
+          font-weight: 600;
+          border-radius: 10px;
+        }
+
+        /* 메인 콘텐츠 영역 */
+        .analysis-main-content {
+          flex: 1;
+          display: flex;
+          flex-direction: column;
+          gap: 20px;
+          min-width: 0;
+        }
+
+        /* 빈 상태 */
+        .empty-state-centered {
+          flex: 1;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          padding: 80px 40px;
+          text-align: center;
+          color: var(--text-muted);
+          background: linear-gradient(180deg, var(--bg-card) 0%, var(--bg-body) 100%);
+          border: 2px dashed var(--border-medium);
+          border-radius: 16px;
+        }
+
+        .empty-state-centered svg {
+          color: var(--primary-light);
+          margin-bottom: 8px;
+        }
+
+        .empty-state-centered h3 {
+          margin: 16px 0 12px;
+          font-size: 20px;
+          font-weight: 700;
+          color: var(--text-main);
+        }
+
+        .empty-state-centered p {
+          font-size: 14px;
+          line-height: 1.6;
+          max-width: 300px;
+        }
+
+        /* 필드 선택 영역 (컴팩트) */
+        .field-selector-compact {
+          padding: 0;
+          background: var(--bg-card);
+          border: 1px solid var(--border-light);
+          border-radius: 16px;
+          box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
+          overflow: hidden;
+        }
+
+        .field-selector-header {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          padding: 16px 20px;
+          background: linear-gradient(135deg, #1e293b 0%, #334155 100%);
           color: white;
         }
 
-        .controls-right {
+        .field-selector-header h3 {
           display: flex;
-          align-items: flex-start;
-          gap: 12px;
+          align-items: center;
+          gap: 10px;
+          margin: 0;
+          font-size: 15px;
+          font-weight: 700;
+          color: white;
         }
 
-        .tool-selector-wrapper {
-          position: relative;
+        .field-selector-header .btn-ghost {
+          color: white;
+          border-color: rgba(255, 255, 255, 0.3);
         }
 
+        .field-selector-header .btn-ghost:hover {
+          background: rgba(255, 255, 255, 0.1);
+        }
+
+        .badge-sm {
+          background: rgba(255, 255, 255, 0.2);
+          color: white;
+          padding: 4px 10px;
+          border-radius: 12px;
+          font-size: 10px;
+          font-weight: 600;
+        }
+
+        .field-chips-wrapper {
+          padding: 20px;
+        }
+
+        .btn-xs {
+          padding: 6px 12px;
+          font-size: 12px;
+          font-weight: 600;
+          border-radius: 8px;
+        }
+
+        .field-chips-compact {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+
+        .field-chip-sm {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          padding: 10px 14px;
+          background: var(--bg-body);
+          border: 2px solid var(--border-light);
+          border-radius: 10px;
+          cursor: pointer;
+          font-size: 13px;
+          font-weight: 500;
+          transition: all 0.2s ease;
+        }
+
+        .field-chip-sm:hover {
+          border-color: var(--primary);
+          background: var(--primary-bg);
+        }
+
+        .field-chip-sm.selected {
+          font-weight: 600;
+          border-color: transparent;
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+        }
+
+        .color-dot-sm {
+          width: 10px;
+          height: 10px;
+          border-radius: 50%;
+          box-shadow: 0 0 0 2px white;
+        }
+
+        /* 선택된 필드 컨트롤 바 */
+        .selected-fields-bar {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 10px;
+          margin-top: 16px;
+          padding-top: 16px;
+          border-top: 1px solid var(--border-light);
+        }
+
+        .field-control-chip {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 8px 12px;
+          background: var(--bg-body);
+          border: 1px solid var(--border-light);
+          border-radius: 10px;
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+        }
+
+        .field-name-sm {
+          font-size: 12px;
+          font-weight: 600;
+        }
+
+        .ctrl-btn {
+          width: 24px;
+          height: 24px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          border: none;
+          background: var(--bg-card);
+          cursor: pointer;
+          color: var(--text-muted);
+          border-radius: 6px;
+          transition: all 0.2s ease;
+        }
+
+        .ctrl-btn:hover {
+          background: var(--primary-bg);
+          color: var(--primary);
+        }
+
+        .ctrl-btn.off { opacity: 0.4; }
+        .ctrl-btn.on { color: var(--primary); background: var(--primary-bg); }
+        .ctrl-btn.remove:hover { background: var(--danger-bg); color: var(--danger); }
+
+        /* 통계 행 */
+        .stats-row {
+          display: flex;
+          gap: 16px;
+          overflow-x: auto;
+          padding-bottom: 8px;
+        }
+
+        .stat-card-compact {
+          flex: 0 0 180px;
+          background: var(--bg-card);
+          border: 1px solid var(--border-light);
+          border-top: 4px solid;
+          border-radius: 12px;
+          padding: 16px;
+          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+        }
+
+        .stat-header-row {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          margin-bottom: 12px;
+        }
+
+        .stat-name {
+          font-size: 13px;
+          font-weight: 700;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+
+        .stat-trend-badge {
+          display: flex;
+          align-items: center;
+          gap: 4px;
+          font-size: 12px;
+          font-weight: 700;
+          padding: 4px 8px;
+          background: rgba(0, 0, 0, 0.04);
+          border-radius: 6px;
+        }
+
+        .stat-values-row {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 8px;
+        }
+
+        .stat-val {
+          background: var(--bg-body);
+          padding: 8px 10px;
+          border-radius: 8px;
+        }
+
+        .val-label {
+          font-size: 10px;
+          font-weight: 600;
+          color: var(--text-muted);
+          text-transform: uppercase;
+          letter-spacing: 0.3px;
+          display: block;
+          margin-bottom: 4px;
+        }
+
+        .val-num {
+          font-size: 14px;
+          font-weight: 700;
+          color: var(--text-main);
+        }
+
+        /* 차트 영역 */
+        .chart-section {
+          flex: 1;
+          padding: 24px;
+          background: var(--bg-card);
+          border: 1px solid var(--border-light);
+          border-radius: 16px;
+          box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
+        }
+
+        .chart-title-bar {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          margin-bottom: 20px;
+          padding-bottom: 16px;
+          border-bottom: 1px solid var(--border-light);
+        }
+
+        .chart-title-bar h3 {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          margin: 0;
+          font-size: 16px;
+          font-weight: 700;
+        }
+
+        .point-count {
+          font-weight: 500;
+          color: var(--text-muted);
+          font-size: 13px;
+          padding: 4px 10px;
+          background: var(--bg-body);
+          border-radius: 6px;
+        }
+
+        .chart-area {
+          background: var(--bg-body);
+          border-radius: 12px;
+          padding: 20px 16px;
+          border: 1px solid var(--border-light);
+        }
+
+        /* 기존 스타일 유지 */
         .btn-tool-add {
           display: flex;
           align-items: center;
@@ -1624,14 +2242,42 @@ export default function TimeSeriesAnalysis() {
           to { transform: rotate(360deg); }
         }
 
-        @media (max-width: 768px) {
-          .controls-layout {
+        /* 반응형 스타일 */
+        @media (max-width: 1024px) {
+          .timeseries-analysis-layout {
             flex-direction: column;
           }
 
-          .controls-right {
+          .analysis-sidebar {
             width: 100%;
-            justify-content: space-between;
+            flex-shrink: 1;
+          }
+
+          .time-range-vertical {
+            flex-direction: row;
+          }
+
+          .sidebar-actions {
+            flex-direction: row;
+          }
+
+          .sidebar-actions .btn-full {
+            flex: 1;
+          }
+        }
+
+        @media (max-width: 768px) {
+          .stats-row {
+            flex-wrap: nowrap;
+          }
+
+          .stat-card-compact {
+            flex: 0 0 140px;
+          }
+
+          .field-chips-compact {
+            max-height: 120px;
+            overflow-y: auto;
           }
         }
       `}</style>

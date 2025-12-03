@@ -31,7 +31,12 @@ export interface AnalysisResult {
     changePercent: number;
   };
   anomalies: TimeSeriesData[];
-  forecast: TimeSeriesData[];
+  forecast?: TimeSeriesData[];
+  // AI 분석 관련 필드
+  aiInsights?: string[];
+  aiSuggestedActions?: string[];
+  aiDescription?: string;
+  isAiGenerated?: boolean;
 }
 
 export interface Report {
@@ -132,4 +137,117 @@ export interface DataSourceConfig {
   // 매핑 검증 상태
   mappingStatus?: 'valid' | 'warning' | 'error' | 'unchecked';
   mappingIssues?: MappingIssue[];
+}
+
+// --- Analysis Archive Types ---
+
+// 분석 템플릿 타입
+export type AnalysisTemplateType =
+  // 시계열 분석
+  | 'field_diff'          // 두 필드 차이 (A - B)
+  | 'field_ratio'         // 두 필드 비율 (A / B)
+  | 'threshold_check'     // 임계값 체크
+  | 'moving_average'      // 이동평균
+  | 'anomaly_detection'   // 이상치 탐지
+  | 'correlation'         // 상관관계 분석
+  | 'custom_formula'      // 사용자 정의 공식
+  // 정적 데이터 분석 (알람, 상태, 이벤트)
+  | 'event_state_correlation'   // 이벤트-상태 상관관계 (이벤트 발생 시 상태 변화 분석)
+  | 'alarm_pattern'             // 알람 패턴 분석 (알람 발생 빈도, 시간대 분석)
+  | 'state_transition'          // 상태 전이 분석 (상태 변화 패턴)
+  | 'event_sequence'            // 이벤트 시퀀스 분석 (이벤트 발생 순서 패턴)
+  | 'alarm_state_impact';       // 알람-상태 영향 분석 (알람이 상태에 미치는 영향)
+
+// 필드 선택자 (패턴 기반)
+export interface FieldSelector {
+  sourceId?: string;          // 특정 데이터소스 ID (선택적)
+  sourceName?: string;        // 데이터소스 이름 (표시용)
+  fieldName: string;          // 필드 이름
+}
+
+// 분석 템플릿 설정
+export interface AnalysisTemplateConfig {
+  // field_diff, field_ratio용
+  fieldA?: FieldSelector;
+  fieldB?: FieldSelector;
+
+  // threshold_check용
+  thresholdField?: FieldSelector;
+  thresholdValue?: number;
+  thresholdOperator?: 'gt' | 'lt' | 'gte' | 'lte' | 'eq';
+
+  // moving_average용
+  targetField?: FieldSelector;
+  period?: number;
+
+  // anomaly_detection용
+  method?: 'zscore' | 'iqr';
+  sensitivity?: number;
+
+  // correlation용
+  correlationFields?: FieldSelector[];
+
+  // custom_formula용
+  formula?: string;
+  variables?: Record<string, FieldSelector>;
+
+  // 정적 데이터 분석용
+  // event_state_correlation: 이벤트 발생 전후 상태 변화 분석
+  eventField?: FieldSelector;         // 이벤트/알람 필드
+  stateField?: FieldSelector;         // 상태 필드
+  windowBefore?: number;              // 이벤트 전 분석 윈도우 (분)
+  windowAfter?: number;               // 이벤트 후 분석 윈도우 (분)
+
+  // alarm_pattern: 알람 패턴 분석
+  alarmField?: FieldSelector;         // 알람 필드
+  groupBy?: 'hour' | 'day' | 'week';  // 그룹화 단위
+
+  // state_transition: 상태 전이 분석
+  // stateField 재사용
+
+  // event_sequence: 이벤트 시퀀스 분석
+  eventFields?: FieldSelector[];      // 분석할 이벤트 필드들
+  sequenceWindow?: number;            // 시퀀스 분석 윈도우 (분)
+}
+
+// 분석 템플릿 (저장된 분석 기법)
+export interface AnalysisTemplate {
+  id: string;
+  name: string;                    // 예: "타겟온도 vs 실제온도 차이 분석"
+  description?: string;            // 분석 설명
+  createdAt: string;
+  updatedAt: string;
+
+  // 분석 구성
+  analysisType: AnalysisTemplateType;
+  config: AnalysisTemplateConfig;
+
+  // 메타데이터
+  tags?: string[];                 // 분류 태그
+  usageCount: number;              // 사용 횟수
+  lastUsed?: string;               // 마지막 사용일
+}
+
+// 템플릿 실행 결과
+export interface TemplateExecutionResult {
+  id: string;
+  templateId: string;
+  templateName: string;
+  executedAt: string;
+
+  // 결과 데이터
+  resultData: Array<{
+    timestamp: string;
+    value: number;
+    metadata?: Record<string, unknown>;
+  }>;
+
+  // 통계 요약
+  stats: {
+    mean: number;
+    min: number;
+    max: number;
+    stdDev: number;
+    anomalyCount?: number;
+  };
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Home, Settings, BarChart3, FileText, Code, ChevronDown, ChevronRight, Network, Share2, LogIn, LogOut, User } from 'lucide-react';
+import { Home, Settings, BarChart3, FileText, Code, ChevronDown, ChevronRight, Network, Share2, LogIn, LogOut, User, Archive, Activity } from 'lucide-react';
 import logoImage from '../assets/logo.png';
 import { useAuth } from '../App';
 
@@ -26,8 +26,10 @@ export default function Layout() {
       label: '분석',
       children: [
         { to: '/analysis', icon: BarChart3, label: '시계열 분석' },
+        { to: '/analysis/static', icon: Activity, label: '정적 데이터 분석' },
         { to: '/analysis/ontology', icon: Network, label: '온톨로지' },
         { to: '/analysis/graph', icon: Share2, label: '그래프 분석' },
+        { to: '/analysis/archive', icon: Archive, label: '분석 아카이브' },
       ]
     },
     { to: '/reports', icon: FileText, label: '보고서' },

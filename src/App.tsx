@@ -4,6 +4,8 @@ import Layout from "./components/Layout";
 import HomePage from "./pages/HomePage";
 import ConnectPage from "./pages/ConnectPage";
 import AnalysisPage from "./pages/AnalysisPage";
+import AnalysisArchivePage from "./pages/AnalysisArchivePage";
+import StaticAnalysisPage from "./pages/StaticAnalysisPage";
 import OntologyPage from "./pages/OntologyPage";
 import GraphPage from "./pages/GraphPage";
 import ReportsPage from "./pages/ReportsPage";
@@ -64,6 +66,8 @@ function App() {
             <Route index element={<HomePage />} />
             <Route path="connect" element={<ConnectPage />} />
             <Route path="analysis" element={<AnalysisPage />} />
+            <Route path="analysis/static" element={<StaticAnalysisPage />} />
+            <Route path="analysis/archive" element={<AnalysisArchivePage />} />
             <Route path="analysis/ontology" element={<OntologyPage />} />
             <Route path="analysis/graph" element={<GraphPage />} />
             <Route path="reports" element={<ReportsPage />} />
