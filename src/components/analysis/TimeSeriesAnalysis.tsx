@@ -496,13 +496,69 @@ export default function TimeSeriesAnalysis() {
     const visibleFields = selectedFields.filter(f => f.visible);
     const hasRightAxis = visibleFields.some(f => f.yAxisId === 'right');
 
+    // Y축 도메인 계산 함수
+    const calculateDomain = (axisId: 'left' | 'right'): [number, number] => {
+      const axisFields = visibleFields.filter(f => f.yAxisId === axisId);
+      const allAnalysisKeys = axisId === 'left' ? analysisKeys : [];
+
+      let min = Infinity;
+      let max = -Infinity;
+
+      analyzedData.forEach(d => {
+        axisFields.forEach(f => {
+          const val = d[f.fieldName];
+          if (typeof val === 'number' && !isNaN(val)) {
+            min = Math.min(min, val);
+            max = Math.max(max, val);
+          }
+        });
+        allAnalysisKeys.forEach(key => {
+          const val = d[key];
+          if (typeof val === 'number' && !isNaN(val)) {
+            min = Math.min(min, val);
+            max = Math.max(max, val);
+          }
+        });
+      });
+
+      if (min === Infinity) min = 0;
+      if (max === -Infinity) max = 100;
+
+      // 여유 공간 추가 (10%)
+      const padding = (max - min) * 0.1 || 1;
+      return [Math.floor(min - padding), Math.ceil(max + padding)];
+    };
+
+    const leftDomain = calculateDomain('left');
+    const rightDomain = hasRightAxis ? calculateDomain('right') : leftDomain;
+
+    // Y축 숫자 포맷터
+    const formatYAxis = (value: number) => {
+      if (Math.abs(value) >= 1000) return `${(value / 1000).toFixed(1)}k`;
+      if (Math.abs(value) < 1) return value.toFixed(2);
+      return value.toFixed(0);
+    };
+
     return (
       <LineChart data={analyzedData} margin={{ top: 20, right: hasRightAxis ? 60 : 20, left: 20, bottom: 20 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" />
         <XAxis dataKey="date" fontSize={11} tick={{ fill: 'var(--text-secondary)' }} />
-        <YAxis yAxisId="left" fontSize={11} tick={{ fill: 'var(--text-secondary)' }} />
+        <YAxis
+          yAxisId="left"
+          fontSize={11}
+          tick={{ fill: 'var(--text-secondary)' }}
+          domain={leftDomain}
+          tickFormatter={formatYAxis}
+        />
         {hasRightAxis && (
-          <YAxis yAxisId="right" orientation="right" fontSize={11} tick={{ fill: 'var(--text-secondary)' }} />
+          <YAxis
+            yAxisId="right"
+            orientation="right"
+            fontSize={11}
+            tick={{ fill: 'var(--text-secondary)' }}
+            domain={rightDomain}
+            tickFormatter={formatYAxis}
+          />
         )}
         <Tooltip
           content={({ active, payload }) => {
@@ -540,7 +596,9 @@ export default function TimeSeriesAnalysis() {
             yAxisId={sf.yAxisId}
             name={sf.fieldName}
             strokeWidth={2}
-            dot={false}
+            dot={analyzedData.length < 50 ? { r: 3 } : false}
+            activeDot={{ r: 5, strokeWidth: 2 }}
+            connectNulls
           />
         ))}
         {analysisKeys.map((key, idx) => (
@@ -553,7 +611,9 @@ export default function TimeSeriesAnalysis() {
             name={key}
             strokeWidth={2}
             strokeDasharray="5 5"
-            dot={false}
+            dot={analyzedData.length < 50 ? { r: 2 } : false}
+            activeDot={{ r: 4 }}
+            connectNulls
           />
         ))}
         <Brush dataKey="date" height={30} stroke="var(--primary-color)" />

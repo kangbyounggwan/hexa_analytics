@@ -439,7 +439,9 @@ export default function RawDataViewer({ source, onClose }: RawDataViewerProps) {
                                             </div>
                                             <div className="field-card-row">
                                               <span className="field-card-label">변환값</span>
-                                              <span className="field-card-value highlight">{fieldValue.value}</span>
+                                              <span className="field-card-value highlight">
+                                                {typeof fieldValue.value === 'number' ? fieldValue.value.toFixed(2) : fieldValue.value}
+                                              </span>
                                             </div>
                                           </div>
                                         </div>

@@ -227,10 +227,10 @@ async function collectDataSource(
       // 타임스탬프 결정
       let timestamp: string
       if (source.use_current_time) {
-        // 현재 시간 사용 시: 1분 단위로 반올림하여 중복 방지
-        // 같은 분 내에 여러 번 수집해도 동일 타임스탬프 → UPSERT로 업데이트됨
+        // 현재 시간 그대로 사용 (초 단위까지 저장)
+        // fetch_interval에 맞춰 pg_cron이 호출되므로 중복 가능성 낮음
         const time = new Date(currentTime)
-        time.setSeconds(0, index) // 초/밀리초를 0으로, 인덱스로 레코드 구분
+        time.setMilliseconds(index) // 밀리초만 인덱스로 설정하여 동일 시간대 레코드 구분
         timestamp = time.toISOString()
       } else {
         timestamp = String(getFieldValue(record, source.timestamp_field || '') || currentTime)
@@ -321,6 +321,43 @@ async function collectDataSource(
 
       if (insertError) {
         console.error('시계열 데이터 저장 오류:', insertError)
+      }
+
+      // 소스별 entity당 최대 100개 레코드 제한 (오래된 데이터 삭제)
+      const MAX_RECORDS_PER_ENTITY = 100
+      const uniqueEntities = [...new Set(timeSeriesRows.map(r => r.entity_id))]
+
+      for (const entityId of uniqueEntities) {
+        // 해당 entity의 레코드 수 확인
+        const { count } = await supabase
+          .from('entity_time_series')
+          .select('*', { count: 'exact', head: true })
+          .eq('source_id', source.id)
+          .eq('entity_id', entityId)
+
+        if (count && count > MAX_RECORDS_PER_ENTITY) {
+          // 초과분만큼 오래된 레코드 삭제
+          const deleteCount = count - MAX_RECORDS_PER_ENTITY
+
+          // 삭제할 레코드의 타임스탬프 조회
+          const { data: oldRecords } = await supabase
+            .from('entity_time_series')
+            .select('id')
+            .eq('source_id', source.id)
+            .eq('entity_id', entityId)
+            .order('timestamp', { ascending: true })
+            .limit(deleteCount)
+
+          if (oldRecords && oldRecords.length > 0) {
+            const idsToDelete = oldRecords.map(r => r.id)
+            await supabase
+              .from('entity_time_series')
+              .delete()
+              .in('id', idsToDelete)
+
+            console.log(`${source.name}/${entityId}: ${deleteCount}개 오래된 레코드 삭제 (${count} -> ${MAX_RECORDS_PER_ENTITY})`)
+          }
+        }
       }
     }
 

@@ -55,6 +55,23 @@ interface DataSourceConfig {
   field_mappings: Record<string, string>
   fetch_interval: number
   is_active: boolean
+  primary_key_field: string | null
+}
+
+// entity_time_series의 데이터 타입
+interface TimeSeriesRecord {
+  id: string
+  source_id: string
+  entity_id: string
+  entity_field: string
+  timestamp: string
+  fields: Record<string, { value: number | null; text: string; type: string }>
+}
+
+// 소스별 시계열 데이터 (여러 레코드)
+interface SourceTimeSeriesData {
+  latestRecord: TimeSeriesRecord | null  // 최신 1개 (latest 모드용)
+  periodRecords: TimeSeriesRecord[]       // 기간 내 모든 레코드 (accumulate 모드용)
 }
 
 interface AssembledStructure {
@@ -68,9 +85,6 @@ interface AssembledStructure {
   last_collected_at: string | null
 }
 
-// 축적용 데이터 버퍼 (메모리 캐시)
-// 키: `${structureId}:${nodeId}`
-const dataBuffers: Map<string, { value: unknown; timestamp: Date }[]> = new Map()
 
 // ============================================
 // 유틸리티 함수
@@ -156,68 +170,84 @@ function extractDataArray(response: unknown, dataPath: string): unknown[] {
 // 데이터 조립 함수
 // ============================================
 
+// 노드 경로로 이전 데이터에서 값 추출
+function getValueAtPath(data: unknown, path: string[]): unknown {
+  let current = data
+  for (const key of path) {
+    if (current === null || current === undefined) return null
+    if (typeof current === 'object' && current !== null) {
+      current = (current as Record<string, unknown>)[key]
+    } else {
+      return null
+    }
+  }
+  return current
+}
+
 function assembleData(
   structureId: string,
   node: DataNode,
-  sourceDataMap: Map<string, unknown>,
+  timeSeriesDataMap: Map<string, SourceTimeSeriesData>,
   sources: DataSourceConfig[],
-  settings: CollectionSettings
+  settings: CollectionSettings,
+  previousData: unknown,
+  nodePath: string[] = []
 ): unknown {
   // 필드 노드: 실제 데이터 추출
   if (node.type === 'field' && node.sourceId && node.fieldKey) {
-    const sourceData = sourceDataMap.get(node.sourceId)
-    if (!sourceData) return null
+    const tsData = timeSeriesDataMap.get(node.sourceId)
+    if (!tsData) return null
 
-    // 소스의 data_path와 field_mappings 참조
-    const source = sources.find(s => s.id === node.sourceId)
-
-    // data_path로 배열/객체 추출 후 각 항목에서 필드 값 가져오기
-    let dataArray: unknown[]
-    if (source?.data_path) {
-      dataArray = extractDataArray(sourceData, source.data_path)
-    } else if (Array.isArray(sourceData)) {
-      dataArray = sourceData
-    } else {
-      dataArray = [sourceData]
-    }
-
-    // 각 항목에서 값 추출 (축적 모드)
+    // 축적 모드 체크
     const rule = settings?.accumulationRules?.find(r => r.nodeId === node.id)
 
     if (rule?.mode === 'accumulate') {
-      // 축적 모드: 버퍼에 값을 가져오고 새 데이터 배열 반환
-      const bufferKey = `${structureId}:${node.id}`
-      const buffer = dataBuffers.get(bufferKey) || []
+      // 이전 데이터에서 해당 경로의 값 가져오기
+      const previousValue = getValueAtPath(previousData, nodePath)
 
-      // 현재 데이터를 버퍼에 추가
-      const currentValues = dataArray.map(item => {
-        const fieldPath = source?.field_mappings?.[node.fieldKey!] || node.fieldKey!
-        return extractValue(item, fieldPath)
-      }).filter(v => v !== null)
+      // 이전 값이 배열이면 새 값 추가, 아니면 새 배열 시작
+      let accumulated: unknown[]
+      if (Array.isArray(previousValue)) {
+        accumulated = [...previousValue]
+      } else {
+        accumulated = []
+      }
 
-      // 새로 추출된 값들을 버퍼에 추가
-      currentValues.forEach(value => {
-        buffer.push({ value, timestamp: new Date() })
-      })
+      // 기간 내 모든 레코드에서 값 추출하여 추가 (시간순 정렬됨)
+      for (const record of tsData.periodRecords) {
+        const fieldData = record.fields[node.fieldKey!]
+        if (fieldData) {
+          // label, status, event 타입은 text 사용, 그 외는 value 사용
+          const val = (fieldData.type === 'label' || fieldData.type === 'status' || fieldData.type === 'event')
+            ? fieldData.text
+            : fieldData.value
+          if (val !== null && val !== undefined) {
+            accumulated.push(val)
+          }
+        }
+      }
 
       // maxItems 제한 적용
       const maxItems = rule.maxItems || 30
-      while (buffer.length > maxItems) {
-        buffer.shift()
+      while (accumulated.length > maxItems) {
+        accumulated.shift()
       }
 
-      // 버퍼 업데이트
-      dataBuffers.set(bufferKey, buffer)
-
-      // 값들만 배열로 반환
-      return buffer.map(b => b.value)
+      return accumulated
     }
 
-    // latest 모드: 첫 항목의 값만 반환
-    if (dataArray.length > 0) {
-      const item = dataArray[0]
-      const fieldPath = source?.field_mappings?.[node.fieldKey!] || node.fieldKey!
-      return extractValue(item, fieldPath)
+    // latest 모드: 최신 값 1개만 반환 (배열로 감싸기)
+    if (tsData.latestRecord) {
+      const fieldData = tsData.latestRecord.fields[node.fieldKey!]
+      if (fieldData) {
+        // label, status, event 타입은 text 사용, 그 외는 value 사용
+        const val = (fieldData.type === 'label' || fieldData.type === 'status' || fieldData.type === 'event')
+          ? fieldData.text
+          : fieldData.value
+        if (val !== null && val !== undefined) {
+          return [val]
+        }
+      }
     }
 
     return null
@@ -225,8 +255,8 @@ function assembleData(
 
   // 배열 노드: 자식들을 배열로
   if (node.type === 'array' && node.children) {
-    return node.children.map(child =>
-      assembleData(structureId, child, sourceDataMap, sources, settings)
+    return node.children.map((child, index) =>
+      assembleData(structureId, child, timeSeriesDataMap, sources, settings, previousData, [...nodePath, String(index)])
     )
   }
 
@@ -234,7 +264,7 @@ function assembleData(
   if (node.type === 'object' && node.children) {
     const obj: Record<string, unknown> = {}
     for (const child of node.children) {
-      obj[child.name] = assembleData(structureId, child, sourceDataMap, sources, settings)
+      obj[child.name] = assembleData(structureId, child, timeSeriesDataMap, sources, settings, previousData, [...nodePath, child.name])
     }
     return obj
   }
@@ -255,12 +285,14 @@ async function collectStructure(
   const settings = structure.collection_settings
 
   // 수집 주기 체크 (forceCollect가 아닐 경우)
+  // pg_cron이 1분 간격으로 호출하므로 5초 여유를 둠 (drift 방지, 최소 수집간격 10초 고려)
   if (!forceCollect && structure.last_collected_at) {
     const lastCollected = new Date(structure.last_collected_at)
     const now = new Date()
     const intervalMs = (settings?.triggerInterval || 300) * 1000
+    const bufferMs = 5 * 1000 // 5초 여유
 
-    if (now.getTime() - lastCollected.getTime() < intervalMs) {
+    if (now.getTime() - lastCollected.getTime() < (intervalMs - bufferMs)) {
       return {
         success: true,
         message: `아직 수집 주기 전입니다 (${Math.ceil((intervalMs - (now.getTime() - lastCollected.getTime())) / 1000)}초 남음)`
@@ -268,50 +300,82 @@ async function collectStructure(
     }
   }
 
-  // 각 소스에서 데이터 가져오기
-  const sourceDataMap: Map<string, unknown> = new Map()
+  // 각 소스에서 entity_time_series 데이터 가져오기
+  const timeSeriesDataMap: Map<string, SourceTimeSeriesData> = new Map()
   const structureSources = sources.filter(s => structure.source_ids?.includes(s.id))
+
+  // 마지막 수집 시간 (없으면 5분 전)
+  const lastCollectedAt = structure.last_collected_at
+    ? new Date(structure.last_collected_at)
+    : new Date(Date.now() - (settings?.triggerInterval || 300) * 1000)
 
   for (const source of structureSources) {
     try {
-      const headers = buildHeaders(source)
-      const options: RequestInit = {
-        method: source.method || 'GET',
-        headers,
-      }
+      // 1. 최신 레코드 1개 조회 (latest 모드용)
+      const { data: latestRecords, error: latestError } = await supabase
+        .from('entity_time_series')
+        .select('*')
+        .eq('source_id', source.id)
+        .order('timestamp', { ascending: false })
+        .limit(1)
 
-      if (source.method === 'POST' && source.body) {
-        options.body = source.body
-      }
-
-      const response = await fetch(source.url, options)
-
-      if (!response.ok) {
-        console.error(`소스 ${source.name} API 호출 실패: ${response.status}`)
+      if (latestError) {
+        console.error(`소스 ${source.name} 최신 데이터 조회 실패:`, latestError)
         continue
       }
 
-      const data = await response.json()
-      sourceDataMap.set(source.id, data)
+      // 2. 기간 내 모든 레코드 조회 (accumulate 모드용)
+      const { data: periodRecords, error: periodError } = await supabase
+        .from('entity_time_series')
+        .select('*')
+        .eq('source_id', source.id)
+        .gt('timestamp', lastCollectedAt.toISOString())
+        .order('timestamp', { ascending: true }) // 시간순 정렬 (오래된 것 먼저)
+
+      if (periodError) {
+        console.error(`소스 ${source.name} 기간 데이터 조회 실패:`, periodError)
+        continue
+      }
+
+      timeSeriesDataMap.set(source.id, {
+        latestRecord: (latestRecords && latestRecords.length > 0) ? latestRecords[0] as TimeSeriesRecord : null,
+        periodRecords: (periodRecords || []) as TimeSeriesRecord[]
+      })
+
+      console.log(`소스 ${source.name}: 최신 ${latestRecords?.length || 0}개, 기간 내 ${periodRecords?.length || 0}개 레코드`)
     } catch (fetchError) {
       console.error(`소스 ${source.name} 데이터 가져오기 실패:`, fetchError)
     }
   }
 
-  if (sourceDataMap.size === 0) {
+  if (timeSeriesDataMap.size === 0) {
     return {
       success: false,
       message: '모든 소스에서 데이터를 가져올 수 없음'
     }
   }
 
+  // 축적 모드를 위해 이전 데이터 조회
+  let previousData: unknown = null
+  if (settings?.accumulationRules?.some(r => r.mode === 'accumulate')) {
+    const { data: previousRecords } = await supabase
+      .from('assembled_data')
+      .select('data')
+      .eq('structure_id', structure.id)
+      .order('collected_at', { ascending: false })
+      .limit(1)
+
+    previousData = previousRecords?.[0]?.data || null
+  }
+
   // 데이터 조립
   const assembledData = assembleData(
     structure.id,
     structure.root_node,
-    sourceDataMap,
+    timeSeriesDataMap,
     structureSources,
-    settings
+    settings,
+    previousData
   )
 
   // assembled_data에 저장

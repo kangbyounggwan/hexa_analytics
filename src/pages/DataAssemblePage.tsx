@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
-import { Layers, Database, Plus, LogIn, RefreshCw, Trash2, GripVertical, Save, Eye, Package, ArrowDown, Settings2, Clock, Boxes, Calendar, Zap, PenTool, MousePointerClick, Download, X, ChevronRight, FolderTree, Code, Edit3 } from 'lucide-react';
+import { useState, useEffect, useRef, useMemo } from 'react';
+import { Layers, Database, Plus, LogIn, RefreshCw, Trash2, GripVertical, Save, Eye, Package, ArrowDown, Settings2, Clock, Boxes, Calendar, Zap, PenTool, MousePointerClick, Download, X, ChevronRight, FolderTree, Code, Edit3, ChevronDown, Table, BarChart3, List } from 'lucide-react';
 import { useAuth } from '../App';
 import {
   getDataSources,
@@ -8,10 +8,12 @@ import {
   saveAssembledStructure,
   deleteAssembledStructure,
   updateCollectionSettings,
+  getAssembledData,
   type DataNode,
   type AssembledStructure,
   type CollectionSettings,
   type AccumulationRule,
+  type AssembledData,
 } from '../services/dataSourceService';
 import type { DataSourceConfig, AnalysisField } from '../types';
 import './DataAssemblePage.css';
@@ -62,6 +64,16 @@ export default function DataAssemblePage() {
   });
   const [savingCollection, setSavingCollection] = useState(false);
   const [selectedRuleNodeId, setSelectedRuleNodeId] = useState<string | null>(null);
+
+  // 수집된 데이터 뷰어 상태
+  const [showDataViewer, setShowDataViewer] = useState(false);
+  const [viewerTarget, setViewerTarget] = useState<AssembledStructure | null>(null);
+  const [collectedData, setCollectedData] = useState<AssembledData[]>([]);
+  const [loadingData, setLoadingData] = useState(false);
+  const [viewerMode, setViewerMode] = useState<'table' | 'json' | 'latest'>('table');
+  const [expandedRecords, setExpandedRecords] = useState<Set<string>>(new Set());
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 30;
 
   // 자동 스크롤용 ref
   const leftPanelRef = useRef<HTMLDivElement>(null);
@@ -708,6 +720,152 @@ export default function DataAssemblePage() {
     }));
   };
 
+  // 수집된 데이터 뷰어 열기
+  const openDataViewer = async (structure: AssembledStructure) => {
+    if (!user) return;
+
+    setViewerTarget(structure);
+    setShowDataViewer(true);
+    setLoadingData(true);
+    setCurrentPage(1);
+    setExpandedRecords(new Set());
+
+    try {
+      const data = await getAssembledData(user.id, structure.id, { limit: 500 });
+      setCollectedData(data);
+    } catch (error) {
+      console.error('수집 데이터 로드 실패:', error);
+      setCollectedData([]);
+    } finally {
+      setLoadingData(false);
+    }
+  };
+
+  // JSON 다운로드
+  const downloadJSON = (data: unknown, filename: string) => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  // 전체 수집 데이터 다운로드
+  const handleDownloadAllData = () => {
+    if (!viewerTarget || collectedData.length === 0) return;
+
+    const exportData = {
+      structure: {
+        id: viewerTarget.id,
+        name: viewerTarget.name,
+        description: viewerTarget.description,
+      },
+      totalRecords: collectedData.length,
+      exportedAt: new Date().toISOString(),
+      data: collectedData.map(item => ({
+        collectedAt: item.collectedAt,
+        data: item.data,
+      })),
+    };
+
+    const filename = `${viewerTarget.name.replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}.json`;
+    downloadJSON(exportData, filename);
+  };
+
+  // 단일 레코드 다운로드
+  const handleDownloadSingleRecord = (item: AssembledData) => {
+    if (!viewerTarget) return;
+
+    const filename = `${viewerTarget.name.replace(/\s+/g, '_')}_${item.collectedAt.replace(/[:.]/g, '-')}.json`;
+    downloadJSON(item.data, filename);
+  };
+
+  // 레코드 접기/펼치기 토글
+  const toggleRecordExpand = (recordId: string) => {
+    setExpandedRecords(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(recordId)) {
+        newSet.delete(recordId);
+      } else {
+        newSet.add(recordId);
+      }
+      return newSet;
+    });
+  };
+
+  // 데이터에서 플랫한 필드 목록 추출
+  const extractFieldPaths = (data: unknown, prefix = ''): string[] => {
+    if (!data || typeof data !== 'object') return [];
+    const paths: string[] = [];
+
+    for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+      const path = prefix ? `${prefix}.${key}` : key;
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        paths.push(...extractFieldPaths(value, path));
+      } else {
+        paths.push(path);
+      }
+    }
+    return paths;
+  };
+
+  // 경로로 값 추출
+  const getValueByPath = (data: unknown, path: string): unknown => {
+    const keys = path.split('.');
+    let current = data;
+    for (const key of keys) {
+      if (current === null || current === undefined) return null;
+      current = (current as Record<string, unknown>)[key];
+    }
+    return current;
+  };
+
+  // 값 포맷팅 (배열인 경우 길이 표시)
+  const formatValue = (value: unknown): string => {
+    if (value === null || value === undefined) return '-';
+    if (Array.isArray(value)) {
+      if (value.length === 0) return '[]';
+      if (value.length === 1) {
+        const v = value[0];
+        if (Array.isArray(v)) {
+          return `[${v.length}개]`;
+        }
+        return typeof v === 'number' ? v.toFixed(2) : String(v);
+      }
+      // 중첩 배열 처리
+      if (Array.isArray(value[0])) {
+        return `[${value[0].length}개]`;
+      }
+      return `[${value.length}개]`;
+    }
+    if (typeof value === 'number') return value.toFixed(2);
+    if (typeof value === 'object') return JSON.stringify(value);
+    return String(value);
+  };
+
+  // 최신 데이터의 필드 목록 (테이블 헤더용)
+  const dataFields = useMemo(() => {
+    if (collectedData.length === 0) return [];
+    return extractFieldPaths(collectedData[0]?.data);
+  }, [collectedData]);
+
+  // 페이징 관련 계산
+  const totalPages = useMemo(() => Math.ceil(collectedData.length / PAGE_SIZE), [collectedData.length]);
+  const paginatedData = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return collectedData.slice(start, start + PAGE_SIZE);
+  }, [collectedData, currentPage]);
+
+  // 페이지 변경 시 펼친 레코드 초기화
+  const handlePageChange = (page: number) => {
+    setCurrentPage(page);
+    setExpandedRecords(new Set());
+  };
+
   // 소스별 수집 주기 가져오기
   const getSourceFetchInterval = (sourceId: string): number => {
     const source = dataSources.find(s => s.id === sourceId);
@@ -1310,6 +1468,346 @@ export default function DataAssemblePage() {
         </div>
       )}
 
+      {/* 수집된 데이터 뷰어 모달 */}
+      {showDataViewer && viewerTarget && (
+        <div className="modal-overlay" onClick={() => setShowDataViewer(false)}>
+          <div className="modal modal-xl data-viewer-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="data-viewer-header">
+              <div className="data-viewer-title">
+                <Database size={20} />
+                <div>
+                  <h3>수집된 데이터</h3>
+                  <span className="data-viewer-target-name">{viewerTarget.name}</span>
+                </div>
+              </div>
+              <div className="data-viewer-controls">
+                <div className="view-mode-tabs">
+                  <button
+                    className={`view-mode-tab ${viewerMode === 'latest' ? 'active' : ''}`}
+                    onClick={() => setViewerMode('latest')}
+                    title="최신 데이터"
+                  >
+                    <BarChart3 size={14} />
+                    최신
+                  </button>
+                  <button
+                    className={`view-mode-tab ${viewerMode === 'table' ? 'active' : ''}`}
+                    onClick={() => setViewerMode('table')}
+                    title="테이블 보기"
+                  >
+                    <Table size={14} />
+                    테이블
+                  </button>
+                  <button
+                    className={`view-mode-tab ${viewerMode === 'json' ? 'active' : ''}`}
+                    onClick={() => setViewerMode('json')}
+                    title="JSON 보기"
+                  >
+                    <Code size={14} />
+                    JSON
+                  </button>
+                </div>
+              </div>
+              <div className="data-viewer-actions">
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={handleDownloadAllData}
+                  disabled={collectedData.length === 0}
+                >
+                  <Download size={16} />
+                  다운로드 ({collectedData.length}건)
+                </button>
+                <button className="btn btn-icon btn-ghost" onClick={() => setShowDataViewer(false)}>
+                  <X size={20} />
+                </button>
+              </div>
+            </div>
+
+            <div className="data-viewer-body">
+              {loadingData ? (
+                <div className="data-viewer-loading">
+                  <RefreshCw size={32} className="spinning" />
+                  <p>데이터를 불러오는 중...</p>
+                </div>
+              ) : collectedData.length === 0 ? (
+                <div className="data-viewer-empty">
+                  <Boxes size={48} strokeWidth={1.5} />
+                  <h4>수집된 데이터가 없습니다</h4>
+                  <p>수집을 활성화하면 데이터가 여기에 누적됩니다.</p>
+                </div>
+              ) : viewerMode === 'latest' ? (
+                /* 최신 데이터 뷰 - 가장 최근 레코드만 보여줌 */
+                <div className="data-viewer-latest">
+                  <div className="latest-data-header">
+                    <div className="latest-time">
+                      <Clock size={14} />
+                      <span>{new Date(collectedData[0]?.collectedAt).toLocaleString('ko-KR')}</span>
+                    </div>
+                    <span className="latest-badge">최신</span>
+                  </div>
+                  <div className="latest-data-grid">
+                    {dataFields.map(field => {
+                      const value = getValueByPath(collectedData[0]?.data, field);
+                      const isArray = Array.isArray(value) && (Array.isArray(value[0]) ? value[0].length > 1 : value.length > 1);
+                      return (
+                        <div key={field} className={`latest-data-item ${isArray ? 'has-array' : ''}`}>
+                          <div className="latest-data-label">{field.split('.').pop()}</div>
+                          <div className="latest-data-path">{field}</div>
+                          <div className="latest-data-value">
+                            {isArray ? (
+                              <div className="array-preview">
+                                <span className="array-count">
+                                  {Array.isArray(value[0]) ? value[0].length : (value as unknown[]).length}개 축적
+                                </span>
+                                <div className="array-values">
+                                  {(Array.isArray(value[0]) ? value[0] : value as unknown[]).slice(-5).map((v, i) => (
+                                    <span key={i} className="array-value">
+                                      {typeof v === 'number' ? v.toFixed(2) : String(v)}
+                                    </span>
+                                  ))}
+                                  {(Array.isArray(value[0]) ? value[0].length : (value as unknown[]).length) > 5 && (
+                                    <span className="array-more">...</span>
+                                  )}
+                                </div>
+                              </div>
+                            ) : (
+                              formatValue(value)
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : viewerMode === 'table' ? (
+                /* 테이블 뷰 */
+                <div className="data-viewer-table-wrapper">
+                  <div className="data-viewer-summary">
+                    <span>총 {collectedData.length}건 (페이지 {currentPage}/{totalPages})</span>
+                    <span className="data-viewer-date-range">
+                      {new Date(collectedData[collectedData.length - 1]?.collectedAt).toLocaleString('ko-KR')}
+                      {' ~ '}
+                      {new Date(collectedData[0]?.collectedAt).toLocaleString('ko-KR')}
+                    </span>
+                  </div>
+                  <table className="data-viewer-table">
+                    <thead>
+                      <tr>
+                        <th className="col-index">#</th>
+                        <th className="col-time">수집 시간</th>
+                        {dataFields.slice(0, 8).map(field => (
+                          <th key={field} className="col-field" title={field}>
+                            {field.split('.').pop()}
+                          </th>
+                        ))}
+                        <th className="col-actions"></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {paginatedData.map((item, index) => {
+                        const globalIndex = (currentPage - 1) * PAGE_SIZE + index;
+                        return (
+                          <tr key={item.id} className={expandedRecords.has(item.id) ? 'expanded' : ''}>
+                            <td className="col-index">{collectedData.length - globalIndex}</td>
+                            <td className="col-time">
+                              {new Date(item.collectedAt).toLocaleTimeString('ko-KR')}
+                            </td>
+                            {dataFields.slice(0, 8).map(field => (
+                              <td key={field} className="col-field" title={JSON.stringify(getValueByPath(item.data, field))}>
+                                {formatValue(getValueByPath(item.data, field))}
+                              </td>
+                            ))}
+                            <td className="col-actions">
+                              <button
+                                className="btn btn-ghost btn-xs"
+                                onClick={() => toggleRecordExpand(item.id)}
+                                title="상세 보기"
+                              >
+                                <ChevronDown size={14} className={expandedRecords.has(item.id) ? 'rotated' : ''} />
+                              </button>
+                              <button
+                                className="btn btn-ghost btn-xs"
+                                onClick={() => handleDownloadSingleRecord(item)}
+                                title="다운로드"
+                              >
+                                <Download size={14} />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  {/* 확장된 레코드의 상세 JSON */}
+                  {paginatedData.filter(item => expandedRecords.has(item.id)).map(item => (
+                    <div key={`detail-${item.id}`} className="expanded-record-detail">
+                      <div className="expanded-record-header">
+                        <span>#{collectedData.length - collectedData.findIndex(i => i.id === item.id)} - {new Date(item.collectedAt).toLocaleString('ko-KR')}</span>
+                        <button className="btn btn-ghost btn-xs" onClick={() => toggleRecordExpand(item.id)}>
+                          <X size={14} />
+                        </button>
+                      </div>
+                      <pre className="expanded-record-json">
+                        {JSON.stringify(item.data, null, 2)}
+                      </pre>
+                    </div>
+                  ))}
+                  {/* 페이지네이션 */}
+                  {totalPages > 1 && (
+                    <div className="pagination">
+                      <button
+                        className="pagination-btn"
+                        onClick={() => handlePageChange(1)}
+                        disabled={currentPage === 1}
+                      >
+                        처음
+                      </button>
+                      <button
+                        className="pagination-btn"
+                        onClick={() => handlePageChange(currentPage - 1)}
+                        disabled={currentPage === 1}
+                      >
+                        이전
+                      </button>
+                      <div className="pagination-pages">
+                        {Array.from({ length: totalPages }, (_, i) => i + 1)
+                          .filter(page => Math.abs(page - currentPage) <= 2 || page === 1 || page === totalPages)
+                          .map((page, idx, arr) => (
+                            <>
+                              {idx > 0 && arr[idx - 1] !== page - 1 && (
+                                <span key={`ellipsis-${page}`} className="pagination-ellipsis">...</span>
+                              )}
+                              <button
+                                key={page}
+                                className={`pagination-page ${page === currentPage ? 'active' : ''}`}
+                                onClick={() => handlePageChange(page)}
+                              >
+                                {page}
+                              </button>
+                            </>
+                          ))}
+                      </div>
+                      <button
+                        className="pagination-btn"
+                        onClick={() => handlePageChange(currentPage + 1)}
+                        disabled={currentPage === totalPages}
+                      >
+                        다음
+                      </button>
+                      <button
+                        className="pagination-btn"
+                        onClick={() => handlePageChange(totalPages)}
+                        disabled={currentPage === totalPages}
+                      >
+                        마지막
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                /* JSON 뷰 */
+                <div className="data-viewer-json-list">
+                  <div className="data-viewer-summary">
+                    <span>총 {collectedData.length}건 (페이지 {currentPage}/{totalPages})</span>
+                    <span className="data-viewer-date-range">
+                      {new Date(collectedData[collectedData.length - 1]?.collectedAt).toLocaleString('ko-KR')}
+                      {' ~ '}
+                      {new Date(collectedData[0]?.collectedAt).toLocaleString('ko-KR')}
+                    </span>
+                  </div>
+                  {paginatedData.map((item, index) => {
+                    const globalIndex = (currentPage - 1) * PAGE_SIZE + index;
+                    return (
+                      <div key={item.id} className="data-viewer-item">
+                        <div
+                          className="data-viewer-item-header clickable"
+                          onClick={() => toggleRecordExpand(item.id)}
+                        >
+                          <div className="data-viewer-item-meta">
+                            <ChevronRight size={14} className={`expand-icon ${expandedRecords.has(item.id) ? 'expanded' : ''}`} />
+                            <span className="data-viewer-item-index">#{collectedData.length - globalIndex}</span>
+                            <span className="data-viewer-item-time">
+                              <Clock size={12} />
+                              {new Date(item.collectedAt).toLocaleString('ko-KR')}
+                            </span>
+                          </div>
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDownloadSingleRecord(item);
+                            }}
+                            title="이 데이터 다운로드"
+                          >
+                            <Download size={14} />
+                          </button>
+                        </div>
+                        {expandedRecords.has(item.id) && (
+                          <pre className="data-viewer-item-content">
+                            {JSON.stringify(item.data, null, 2)}
+                          </pre>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {/* 페이지네이션 */}
+                  {totalPages > 1 && (
+                    <div className="pagination">
+                      <button
+                        className="pagination-btn"
+                        onClick={() => handlePageChange(1)}
+                        disabled={currentPage === 1}
+                      >
+                        처음
+                      </button>
+                      <button
+                        className="pagination-btn"
+                        onClick={() => handlePageChange(currentPage - 1)}
+                        disabled={currentPage === 1}
+                      >
+                        이전
+                      </button>
+                      <div className="pagination-pages">
+                        {Array.from({ length: totalPages }, (_, i) => i + 1)
+                          .filter(page => Math.abs(page - currentPage) <= 2 || page === 1 || page === totalPages)
+                          .map((page, idx, arr) => (
+                            <>
+                              {idx > 0 && arr[idx - 1] !== page - 1 && (
+                                <span key={`ellipsis-${page}`} className="pagination-ellipsis">...</span>
+                              )}
+                              <button
+                                key={page}
+                                className={`pagination-page ${page === currentPage ? 'active' : ''}`}
+                                onClick={() => handlePageChange(page)}
+                              >
+                                {page}
+                              </button>
+                            </>
+                          ))}
+                      </div>
+                      <button
+                        className="pagination-btn"
+                        onClick={() => handlePageChange(currentPage + 1)}
+                        disabled={currentPage === totalPages}
+                      >
+                        다음
+                      </button>
+                      <button
+                        className="pagination-btn"
+                        onClick={() => handlePageChange(totalPages)}
+                        disabled={currentPage === totalPages}
+                      >
+                        마지막
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 저장된 구조 목록 */}
       <section className="structures-section">
         <h2>
@@ -1417,6 +1915,19 @@ export default function DataAssemblePage() {
                         <Clock size={14} />
                         {structure.collectionEnabled ? '수집중' : '수집 설정'}
                       </button>
+                      {structure.collectionEnabled && (
+                        <button
+                          className="btn btn-sm btn-secondary"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openDataViewer(structure);
+                          }}
+                          title="수집된 데이터 보기"
+                        >
+                          <Download size={14} />
+                          데이터
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
