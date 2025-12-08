@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Home, Settings, BarChart3, FileText, Code, ChevronDown, ChevronRight, Network, Share2, LogIn, LogOut, User, Archive, Activity } from 'lucide-react';
+import { Home, Settings, BarChart3, FileText, Code, ChevronDown, ChevronRight, Network, Share2, LogIn, LogOut, User, Archive, Activity, Plug, Layers } from 'lucide-react';
 import logoImage from '../assets/logo.png';
 import { useAuth } from '../App';
 
@@ -19,7 +19,15 @@ export default function Layout() {
 
   const navItems: NavItem[] = [
     { to: '/', icon: Home, label: '메인' },
-    { to: '/connect', icon: Settings, label: 'API 연결' },
+    {
+      to: '/connect',
+      icon: Plug,
+      label: 'API 연결',
+      children: [
+        { to: '/connect', icon: Settings, label: 'API 연결 설정' },
+        { to: '/connect/assemble', icon: Layers, label: '데이터 조립' },
+      ]
+    },
     {
       to: '/analysis',
       icon: BarChart3,
@@ -80,7 +88,7 @@ export default function Layout() {
                   <li key={child.to}>
                     <NavLink
                       to={child.to}
-                      end={child.to === '/analysis'}
+                      end={child.to === '/analysis' || child.to === '/connect'}
                       className={({ isActive }) =>
                         `nav-link nav-child ${isActive ? 'active' : ''}`
                       }

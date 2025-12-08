@@ -3,6 +3,41 @@ import { supabase } from './supabase';
 import type { DataSourceConfig, AnalysisField } from '../types';
 
 // ============================================
+// 유틸리티 함수
+// ============================================
+
+// JSON 응답에서 필드 키를 재귀적으로 추출
+function extractFieldKeys(data: unknown, prefix = ''): string[] {
+  const keys: string[] = [];
+
+  if (data === null || data === undefined) {
+    return keys;
+  }
+
+  if (Array.isArray(data)) {
+    // 배열인 경우 첫 번째 요소만 분석
+    if (data.length > 0) {
+      return extractFieldKeys(data[0], prefix);
+    }
+    return keys;
+  }
+
+  if (typeof data === 'object') {
+    for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+      const fullPath = prefix ? `${prefix}.${key}` : key;
+      keys.push(fullPath);
+
+      // 중첩 객체도 탐색 (배열 내부는 제외)
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        keys.push(...extractFieldKeys(value, fullPath));
+      }
+    }
+  }
+
+  return keys;
+}
+
+// ============================================
 // 데이터 소스 CRUD
 // ============================================
 
@@ -20,7 +55,6 @@ interface ApiDataSourceRow {
   auth_config: Record<string, string>;
   data_path: string;
   timestamp_field: string | null;
-  value_field: string | null;
   use_current_time: boolean;
   value_mappings: Array<{ from: string; to: number; auto?: boolean }>;
   analysis_fields: Array<{
@@ -65,6 +99,8 @@ interface ApiDataSourceRow {
     to?: string;
     isPrimaryKey?: boolean;
   }> | null;
+  // 스키마 경고
+  schema_warning_count: number | null;
 }
 
 // DB Row -> 앱 타입 변환
@@ -80,7 +116,7 @@ function rowToDataSourceConfig(row: ApiDataSourceRow): DataSourceConfig {
     authValue: row.auth_config?.token || row.auth_config?.key || row.auth_config?.value || '',
     dataPath: row.data_path || '',
     timestampField: row.timestamp_field || '',
-    valueField: row.value_field || '',
+    valueField: '',
     useCurrentTime: row.use_current_time,
     valueMappings: row.value_mappings || [],
     analysisFields: (row.analysis_fields || []).map(f => ({
@@ -109,6 +145,8 @@ function rowToDataSourceConfig(row: ApiDataSourceRow): DataSourceConfig {
       to: issue.to,
       isPrimaryKey: issue.isPrimaryKey,
     })),
+    // 스키마 경고
+    schemaWarningCount: row.schema_warning_count ?? 0,
   };
 }
 
@@ -143,7 +181,6 @@ function dataSourceConfigToRow(config: Omit<DataSourceConfig, 'id'>, userId: str
     auth_config: authConfig,
     data_path: config.dataPath || '',
     timestamp_field: config.timestampField || null,
-    value_field: config.valueField || null,
     use_current_time: config.useCurrentTime || false,
     value_mappings: config.valueMappings || [],
     analysis_fields: config.analysisFields || [],
@@ -156,27 +193,18 @@ function dataSourceConfigToRow(config: Omit<DataSourceConfig, 'id'>, userId: str
 
 // 사용자의 모든 데이터 소스 조회
 export async function getDataSources(userId: string): Promise<DataSourceConfig[]> {
-  const t0 = performance.now();
-  console.log('[getDataSources] Querying Supabase...');
-
   const { data, error } = await supabase
     .from('api_data_sources')
     .select('*')
     .eq('user_id', userId)
     .order('created_at', { ascending: false });
 
-  console.log(`[getDataSources] Supabase query: ${(performance.now() - t0).toFixed(0)}ms`);
-
   if (error) {
     console.error('데이터 소스 조회 오류:', error);
     throw error;
   }
 
-  const t1 = performance.now();
-  const result = (data || []).map(rowToDataSourceConfig);
-  console.log(`[getDataSources] Map to config: ${(performance.now() - t1).toFixed(0)}ms`);
-
-  return result;
+  return (data || []).map(rowToDataSourceConfig);
 }
 
 // 데이터 소스 생성
@@ -235,7 +263,7 @@ export async function updateDataSource(
   }
   if (updates.dataPath !== undefined) dbUpdates.data_path = updates.dataPath;
   if (updates.timestampField !== undefined) dbUpdates.timestamp_field = updates.timestampField;
-  if (updates.valueField !== undefined) dbUpdates.value_field = updates.valueField;
+  // valueField는 field_configurations 테이블에서 관리 (DB 컬럼 없음)
   if (updates.useCurrentTime !== undefined) dbUpdates.use_current_time = updates.useCurrentTime;
   if (updates.valueMappings !== undefined) dbUpdates.value_mappings = updates.valueMappings;
   if (updates.analysisFields !== undefined) dbUpdates.analysis_fields = updates.analysisFields;
@@ -340,7 +368,6 @@ export async function saveEntityTimeSeriesData(
     fields: g.fields,
   }));
 
-  console.log(`[SaveEntityData] Saving ${rows.length} rows`);
 
   // entity_time_series 테이블에 저장 (JSONB 방식)
   const { error } = await supabase
@@ -399,11 +426,6 @@ export async function getEntityTimeSeriesData(
   if (error) {
     console.error('엔티티 시계열 데이터 조회 오류:', error);
     throw error;
-  }
-
-  console.log(`[getEntityTimeSeriesData] sourceId: ${sourceId}, rows: ${data?.length || 0}`);
-  if (data && data.length > 0) {
-    console.log(`[getEntityTimeSeriesData] sample row fields:`, data[0].fields);
   }
 
   return (data || []).map(row => ({
@@ -498,7 +520,7 @@ export async function deleteTimeSeriesData(sourceId: string): Promise<void> {
 // 원본 API 응답 저장
 // ============================================
 
-// 원본 API 응답 저장 (첫 수집 시에만 1개 저장)
+// 원본 API 응답 저장 (변경된 경우에만 업데이트)
 export async function saveRawApiResponse(
   sourceId: string,
   userId: string,
@@ -513,40 +535,84 @@ export async function saveRawApiResponse(
     headers?: Record<string, string>;
     body: unknown;
   },
-  recordsExtracted: number = 0
-): Promise<void> {
-  // 이미 표본이 있으면 저장하지 않음
+  recordsExtracted: number = 0,
+  options: { verbose?: boolean } = {}
+): Promise<number> {
+  const verbose = options.verbose ?? false;
+  // 기존 표본이 있는지 확인 (response_body 포함)
   const { data: existing } = await supabase
     .from('raw_api_responses')
-    .select('id')
+    .select('id, response_body')
     .eq('source_id', sourceId)
     .limit(1);
 
+  const sampleData = {
+    source_id: sourceId,
+    user_id: userId,
+    request_url: request.url,
+    request_method: request.method,
+    request_headers: request.headers || {},
+    request_body: request.body || null,
+    response_status: response.status,
+    response_headers: response.headers || {},
+    response_body: response.body,
+    records_extracted: recordsExtracted,
+    fetched_at: new Date().toISOString(),
+  };
+
   if (existing && existing.length > 0) {
-    console.log(`[SaveRawApiResponse] Already exists, skipping`);
-    return;
-  }
+    // 필드 비교 수행
+    const existingFields = extractFieldKeys(existing[0].response_body);
+    const newFields = extractFieldKeys(response.body);
 
-  console.log(`[SaveRawApiResponse] No existing sample, inserting...`);
+    const addedFields = newFields.filter(f => !existingFields.includes(f));
+    const removedFields = existingFields.filter(f => !newFields.includes(f));
+    const changedCount = addedFields.length + removedFields.length;
 
-  const { error } = await supabase
-    .from('raw_api_responses')
-    .insert({
-      source_id: sourceId,
-      user_id: userId,
-      request_url: request.url,
-      request_method: request.method,
-      request_headers: request.headers || {},
-      request_body: request.body || null,
-      response_status: response.status,
-      response_headers: response.headers || {},
-      response_body: response.body,
-      records_extracted: recordsExtracted,
-      fetched_at: new Date().toISOString(),
-    });
+    if (changedCount > 0) {
+      if (verbose) {
+        console.warn(`[SaveRawApiResponse] ⚠️ 필드 구조가 변경되었습니다!`);
+        if (addedFields.length > 0) {
+          console.warn(`[SaveRawApiResponse] 추가된 필드: ${addedFields.join(', ')}`);
+        }
+        if (removedFields.length > 0) {
+          console.warn(`[SaveRawApiResponse] 삭제된 필드: ${removedFields.join(', ')}`);
+        }
+      }
 
-  if (error) {
-    console.error('원본 응답 저장 오류:', error);
+      // api_data_sources 테이블의 schema_warning_count 업데이트
+      await supabase
+        .from('api_data_sources')
+        .update({ schema_warning_count: changedCount })
+        .eq('id', sourceId);
+
+      return changedCount;
+    } else {
+      if (verbose) {
+        console.log(`[SaveRawApiResponse] ✓ 필드 구조 동일`);
+      }
+
+      // 변경 없으면 warning count 초기화
+      await supabase
+        .from('api_data_sources')
+        .update({ schema_warning_count: 0 })
+        .eq('id', sourceId);
+
+      return 0;
+    }
+  } else {
+    // 새로 삽입
+    if (verbose) {
+      console.log(`[SaveRawApiResponse] Inserting new sample...`);
+    }
+    const { error } = await supabase
+      .from('raw_api_responses')
+      .insert(sampleData);
+
+    if (error) {
+      console.error('원본 응답 저장 오류:', error);
+    }
+    return 0;
   }
 }
 
@@ -559,7 +625,7 @@ export async function getRawApiResponse(sourceId: string): Promise<{
     .from('raw_api_responses')
     .select('response_body, fetched_at')
     .eq('source_id', sourceId)
-    .order('fetched_at', { ascending: true })
+    .order('fetched_at', { ascending: false })
     .limit(1);
 
   if (error) {
@@ -568,7 +634,6 @@ export async function getRawApiResponse(sourceId: string): Promise<{
   }
 
   if (!data || data.length === 0) {
-    console.log('원본 응답 데이터 없음:', sourceId);
     return null;
   }
 
@@ -796,32 +861,17 @@ export async function saveFieldConfigurations(
   userId: string,
   fields: AnalysisField[]
 ): Promise<number> {
-  // 선택된 필드만 필터링
-  const selectedFields = fields.filter(f => f.selected);
-  console.log(`[saveFieldConfigurations] Total fields: ${fields.length}, Selected fields: ${selectedFields.length}`);
-  console.log(`[saveFieldConfigurations] Selected fields details:`, selectedFields.map(f => ({
-    key: f.key,
-    type: f.type,
-    selected: f.selected,
-    isPrimaryKey: f.isPrimaryKey,
-    mappingType: f.mappingType,
-    valueMappingsCount: f.valueMappings?.length || 0,
-  })));
-
   const { data, error } = await supabase.rpc('save_field_configurations', {
     p_source_id: sourceId,
     p_user_id: userId,
     p_fields: fields, // 전체 전달, DB에서 selected만 필터링
   });
 
-  console.log(`[saveFieldConfigurations] RPC response:`, { data, error });
-
   if (error) {
     console.error('[saveFieldConfigurations] 필드 설정 저장 오류:', error);
     throw error;
   }
 
-  console.log(`[saveFieldConfigurations] Saved ${data} fields successfully`);
   return data || 0;
 }
 
@@ -852,11 +902,8 @@ export async function getTimeSeriesTaggedData(
   const timeseriesFields = fieldConfigs.filter(f => f.mappingType === 'timeseries');
 
   if (timeseriesFields.length === 0) {
-    console.log(`[getTimeSeriesTaggedData] No timeseries fields found for source: ${sourceId}`);
     return [];
   }
-
-  console.log(`[getTimeSeriesTaggedData] Timeseries fields:`, timeseriesFields.map(f => f.key));
 
   // 2. entity_time_series에서 데이터 조회
   let query = supabase
@@ -904,7 +951,6 @@ export async function getTimeSeriesTaggedData(
     }
   }
 
-  console.log(`[getTimeSeriesTaggedData] Found ${result.length} timeseries data points`);
   return result;
 }
 
@@ -987,13 +1033,9 @@ export async function getAllTimeSeriesTaggedData(
 
 // 필드 설정 조회 (선택된 필드만 반환)
 export async function getFieldConfigurations(sourceId: string): Promise<AnalysisField[]> {
-  console.log(`[getFieldConfigurations] Fetching for source: ${sourceId}`);
-  
   const { data, error } = await supabase.rpc('get_field_configurations', {
     p_source_id: sourceId,
   });
-
-  console.log(`[getFieldConfigurations] RPC response:`, { data, error });
 
   if (error) {
     console.error('[getFieldConfigurations] 필드 설정 조회 오류:', error);
@@ -1001,11 +1043,8 @@ export async function getFieldConfigurations(sourceId: string): Promise<Analysis
   }
 
   if (!data || !Array.isArray(data)) {
-    console.log('[getFieldConfigurations] No data or not array, returning empty');
     return [];
   }
-  
-  console.log(`[getFieldConfigurations] Raw data from DB:`, JSON.stringify(data, null, 2));
 
   return data.map((f: {
     key: string;
@@ -1089,8 +1128,6 @@ export interface DataSourceContext {
  * - 연결된 API 목록, 필드 구조, 샘플 데이터, 관계 정보 포함
  */
 export async function getDataSourceContext(userId: string): Promise<DataSourceContext> {
-  const t0 = performance.now();
-  console.log('[getDataSourceContext] START');
 
   // 1. 모든 데이터 소스 조회
   const sources = await getDataSources(userId);
@@ -1175,8 +1212,181 @@ export async function getDataSourceContext(userId: string): Promise<DataSourceCo
     generatedAt: new Date().toISOString(),
   };
 
-  console.log(`[getDataSourceContext] DONE in ${(performance.now() - t0).toFixed(0)}ms`);
   return context;
+}
+
+// ============================================
+// 외래키 조인 데이터 조회
+// ============================================
+
+export interface JoinedDataRow {
+  sourceEntityId: string;
+  sourceFields: Record<string, FieldValue>;
+  targetEntityId: string;
+  targetFields: Record<string, FieldValue>;
+  timestamp: string;
+}
+
+export interface JoinedDataResult {
+  sourceInfo: {
+    id: string;
+    name: string;
+    pkField: string;
+    fkField: string;
+  };
+  targetInfo: {
+    id: string;
+    name: string;
+    pkField: string;
+  };
+  rows: JoinedDataRow[];
+  totalCount: number;
+}
+
+/**
+ * 외래키로 연결된 두 데이터 소스의 조인 데이터 조회
+ * @param sourceId 소스 데이터 소스 ID
+ * @param fkFieldKey 외래키 필드명
+ * @param options 조회 옵션
+ */
+export async function getJoinedData(
+  sourceId: string,
+  fkFieldKey: string,
+  options: {
+    limit?: number;
+    startTime?: string;
+    endTime?: string;
+  } = {}
+): Promise<JoinedDataResult | null> {
+  const { limit = 50, startTime, endTime } = options;
+
+  // 1. 소스의 필드 설정에서 외래키 정보 조회
+  const sourceFields = await getFieldConfigurations(sourceId);
+  const fkField = sourceFields.find(f => f.key === fkFieldKey && f.foreignKey);
+
+  if (!fkField || !fkField.foreignKey) {
+    return null;
+  }
+
+  const targetSourceId = fkField.foreignKey.targetSourceId;
+
+  // 2. 타겟 소스의 필드 설정 조회
+  const targetFields = await getFieldConfigurations(targetSourceId);
+  const targetPkField = targetFields.find(f => f.isPrimaryKey);
+
+  // 3. 소스 데이터 조회
+  let sourceQuery = supabase
+    .from('entity_time_series')
+    .select('entity_id, entity_field, timestamp, fields')
+    .eq('source_id', sourceId)
+    .order('timestamp', { ascending: false })
+    .limit(limit);
+
+  if (startTime) sourceQuery = sourceQuery.gte('timestamp', startTime);
+  if (endTime) sourceQuery = sourceQuery.lte('timestamp', endTime);
+
+  const { data: sourceData, error: sourceError } = await sourceQuery;
+
+  if (sourceError) {
+    console.error('[getJoinedData] Source data error:', sourceError);
+    return null;
+  }
+
+  if (!sourceData || sourceData.length === 0) {
+    return null;
+  }
+
+  // 4. 외래키 값 추출
+  const fkValues = new Set<string>();
+  for (const row of sourceData) {
+    const fields = row.fields as Record<string, FieldValue>;
+    const fkValue = fields[fkFieldKey]?.text;
+    if (fkValue) {
+      fkValues.add(fkValue);
+    }
+  }
+
+  // 5. 타겟 데이터 조회 (외래키 값과 매칭되는 entity_id)
+  const { data: targetData, error: targetError } = await supabase
+    .from('entity_time_series')
+    .select('entity_id, entity_field, timestamp, fields')
+    .eq('source_id', targetSourceId)
+    .in('entity_id', Array.from(fkValues))
+    .order('timestamp', { ascending: false })
+    .limit(limit * 2);
+
+  if (targetError) {
+    console.error('[getJoinedData] Target data error:', targetError);
+    return null;
+  }
+
+  // 6. 타겟 데이터를 entity_id로 그룹핑 (가장 최근 데이터만)
+  const targetByEntityId = new Map<string, {
+    entityId: string;
+    fields: Record<string, FieldValue>;
+    timestamp: string;
+  }>();
+
+  for (const row of targetData || []) {
+    const entityId = row.entity_id;
+    if (!targetByEntityId.has(entityId)) {
+      targetByEntityId.set(entityId, {
+        entityId,
+        fields: row.fields as Record<string, FieldValue>,
+        timestamp: row.timestamp,
+      });
+    }
+  }
+
+  // 7. 조인 결과 생성
+  const joinedRows: JoinedDataRow[] = [];
+
+  for (const sourceRow of sourceData) {
+    const sourceFields = sourceRow.fields as Record<string, FieldValue>;
+    const fkValue = sourceFields[fkFieldKey]?.text;
+
+    if (fkValue && targetByEntityId.has(fkValue)) {
+      const targetRow = targetByEntityId.get(fkValue)!;
+      joinedRows.push({
+        sourceEntityId: sourceRow.entity_id,
+        sourceFields,
+        targetEntityId: targetRow.entityId,
+        targetFields: targetRow.fields,
+        timestamp: sourceRow.timestamp,
+      });
+    }
+  }
+
+  // 8. 소스 정보 조회
+  const { data: sourceInfo } = await supabase
+    .from('api_data_sources')
+    .select('name')
+    .eq('id', sourceId)
+    .single();
+
+  const { data: targetInfo } = await supabase
+    .from('api_data_sources')
+    .select('name')
+    .eq('id', targetSourceId)
+    .single();
+
+  const sourcePkField = sourceFields.find(f => f.isPrimaryKey);
+
+  return {
+    sourceInfo: {
+      id: sourceId,
+      name: sourceInfo?.name || sourceId,
+      pkField: sourcePkField?.key || 'entity_id',
+      fkField: fkFieldKey,
+    },
+    targetInfo: {
+      id: targetSourceId,
+      name: targetInfo?.name || targetSourceId,
+      pkField: targetPkField?.key || 'entity_id',
+    },
+    rows: joinedRows,
+    totalCount: joinedRows.length,
+  };
 }
 
 /**
@@ -1244,4 +1454,240 @@ export function formatContextForLLM(context: DataSourceContext): string {
   }
 
   return markdown;
+}
+
+// ============================================
+// 조립 구조 (Assembled Structures) CRUD
+// ============================================
+
+// 수집 설정 타입
+export interface CollectionSettings {
+  triggerType: 'interval' | 'source_based';  // 트리거 방식
+  triggerSourceId?: string;                   // source_based일 때 기준 소스
+  triggerInterval: number;                    // interval일 때 저장 간격(초)
+  accumulationRules: AccumulationRule[];      // 데이터 축적 규칙
+  entityIdField?: string;                     // 엔티티 구분 필드 (노드 ID)
+}
+
+export interface AccumulationRule {
+  sourceId: string;
+  sourceName?: string;
+  nodeId: string;                             // 해당하는 노드 ID
+  mode: 'latest' | 'accumulate';              // 최신값만 or 축적
+  maxItems?: number;                          // accumulate일 때 최대 항목 수
+}
+
+// 조립 구조 타입
+export interface AssembledStructure {
+  id: string;
+  name: string;
+  description?: string;
+  rootNode: DataNode;
+  sourceIds?: string[];
+  isActive?: boolean;
+  collectionEnabled?: boolean;
+  collectionInterval?: number;
+  collectionSettings?: CollectionSettings;
+  lastCollectedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  sourceCount?: number;
+}
+
+// 데이터 노드 타입
+export interface DataNode {
+  id: string;
+  type: 'object' | 'array' | 'field';
+  name: string;
+  sourceId?: string;
+  sourceName?: string;
+  fieldKey?: string;
+  children?: DataNode[];
+}
+
+// 조립된 데이터 타입
+export interface AssembledData {
+  id: string;
+  structureId: string;
+  data: unknown;
+  entityId?: string;
+  collectedAt: string;
+}
+
+// 조립 구조 저장/수정
+export async function saveAssembledStructure(
+  userId: string,
+  structure: {
+    id?: string;
+    name: string;
+    description?: string;
+    rootNode: DataNode;
+  }
+): Promise<string> {
+  const { data, error } = await supabase.rpc('save_assembled_structure', {
+    p_user_id: userId,
+    p_id: structure.id || null,
+    p_name: structure.name,
+    p_description: structure.description || null,
+    p_root_node: structure.rootNode,
+  });
+
+  if (error) {
+    console.error('[saveAssembledStructure] 저장 오류:', error);
+    throw error;
+  }
+
+  return data as string;
+}
+
+// 조립 구조 목록 조회
+export async function getAssembledStructures(userId: string): Promise<AssembledStructure[]> {
+  const { data, error } = await supabase.rpc('get_assembled_structures', {
+    p_user_id: userId,
+  });
+
+  if (error) {
+    console.error('[getAssembledStructures] 조회 오류:', error);
+    throw error;
+  }
+
+  if (!data || !Array.isArray(data)) {
+    return [];
+  }
+
+  return data.map((row: {
+    id: string;
+    name: string;
+    description: string | null;
+    root_node: DataNode;
+    source_ids: string[] | null;
+    is_active: boolean;
+    collection_enabled: boolean;
+    collection_interval: number;
+    collection_settings: CollectionSettings | null;
+    last_collected_at: string | null;
+    created_at: string;
+    updated_at: string;
+    source_count: number | null;
+  }) => ({
+    id: row.id,
+    name: row.name,
+    description: row.description || undefined,
+    rootNode: row.root_node,
+    sourceIds: row.source_ids || [],
+    isActive: row.is_active,
+    collectionEnabled: row.collection_enabled,
+    collectionInterval: row.collection_interval,
+    collectionSettings: row.collection_settings || undefined,
+    lastCollectedAt: row.last_collected_at || undefined,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    sourceCount: row.source_count || 0,
+  }));
+}
+
+// 조립 구조 삭제
+export async function deleteAssembledStructure(
+  userId: string,
+  structureId: string
+): Promise<boolean> {
+  const { data, error } = await supabase.rpc('delete_assembled_structure', {
+    p_user_id: userId,
+    p_id: structureId,
+  });
+
+  if (error) {
+    console.error('[deleteAssembledStructure] 삭제 오류:', error);
+    throw error;
+  }
+
+  return data as boolean;
+}
+
+// 조립된 데이터 저장
+export async function saveAssembledData(
+  userId: string,
+  structureId: string,
+  data: unknown,
+  entityId?: string
+): Promise<string> {
+  const { data: result, error } = await supabase.rpc('save_assembled_data', {
+    p_user_id: userId,
+    p_structure_id: structureId,
+    p_data: data,
+    p_entity_id: entityId || null,
+  });
+
+  if (error) {
+    console.error('[saveAssembledData] 저장 오류:', error);
+    throw error;
+  }
+
+  return result as string;
+}
+
+// 조립된 데이터 조회
+export async function getAssembledData(
+  userId: string,
+  structureId: string,
+  options: {
+    limit?: number;
+    entityId?: string;
+    startTime?: string;
+    endTime?: string;
+  } = {}
+): Promise<AssembledData[]> {
+  const { data, error } = await supabase.rpc('get_assembled_data', {
+    p_user_id: userId,
+    p_structure_id: structureId,
+    p_limit: options.limit || 100,
+    p_entity_id: options.entityId || null,
+    p_start_time: options.startTime || null,
+    p_end_time: options.endTime || null,
+  });
+
+  if (error) {
+    console.error('[getAssembledData] 조회 오류:', error);
+    throw error;
+  }
+
+  if (!data || !Array.isArray(data)) {
+    return [];
+  }
+
+  return data.map((row: {
+    id: string;
+    structure_id: string;
+    data: unknown;
+    entity_id: string | null;
+    collected_at: string;
+  }) => ({
+    id: row.id,
+    structureId: row.structure_id,
+    data: row.data,
+    entityId: row.entity_id || undefined,
+    collectedAt: row.collected_at,
+  }));
+}
+
+// 수집 설정 업데이트
+export async function updateCollectionSettings(
+  userId: string,
+  structureId: string,
+  collectionEnabled: boolean,
+  collectionSettings: CollectionSettings
+): Promise<boolean> {
+  const { data, error } = await supabase.rpc('update_collection_settings', {
+    p_user_id: userId,
+    p_structure_id: structureId,
+    p_collection_enabled: collectionEnabled,
+    p_collection_settings: collectionSettings,
+  });
+
+  if (error) {
+    console.error('[updateCollectionSettings] 업데이트 오류:', error);
+    throw error;
+  }
+
+  return data as boolean;
 }

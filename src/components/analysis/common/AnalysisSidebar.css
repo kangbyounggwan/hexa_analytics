@@ -1,0 +1,328 @@
+/* 분석 사이드바 공통 스타일 */
+.analysis-sidebar {
+  width: 280px;
+  flex-shrink: 0;
+  background: linear-gradient(180deg, var(--bg-card) 0%, var(--bg-body) 100%);
+  border: 1px solid var(--border-medium);
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+  position: sticky;
+  top: 24px;
+  height: calc(100vh - 180px);
+  overflow-y: auto;
+  align-self: flex-start;
+}
+
+.sidebar-header {
+  padding: 20px;
+  border-bottom: 1px solid var(--border-light);
+  background: linear-gradient(135deg, var(--primary) 0%, #8b5cf6 100%);
+  color: white;
+}
+
+.sidebar-header h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sidebar-section {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.sidebar-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-main);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 12px;
+}
+
+.sidebar-select {
+  width: 100%;
+  padding: 12px 14px;
+  border: 2px solid var(--border-light);
+  border-radius: 10px;
+  background: var(--bg-card);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.sidebar-select:hover {
+  border-color: var(--primary-light);
+}
+
+.sidebar-select:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-light);
+}
+
+/* 시간 범위 버튼 */
+.time-range-vertical {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.time-range-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.time-btn,
+.time-btn-v {
+  flex: 1;
+  padding: 10px 6px;
+  border: 2px solid var(--border-light);
+  background: var(--bg-card);
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-align: center;
+}
+
+.time-btn:hover,
+.time-btn-v:hover {
+  border-color: var(--primary);
+  background: var(--primary-bg);
+}
+
+.time-btn.active,
+.time-btn-v.active {
+  background: linear-gradient(135deg, var(--primary) 0%, #8b5cf6 100%);
+  color: white;
+  border-color: transparent;
+  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3);
+}
+
+/* 분석 카테고리 */
+.tool-categories-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tool-category-s {
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+}
+
+.category-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  transition: all 0.2s ease;
+}
+
+.category-btn:hover {
+  background: var(--primary-bg);
+}
+
+.category-btn > span {
+  flex: 1;
+  text-align: left;
+}
+
+.category-btn .rotated {
+  transform: rotate(90deg);
+  transition: transform 0.2s ease;
+}
+
+.category-tools-s {
+  padding: 8px 12px 12px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: rgba(0, 0, 0, 0.02);
+  border-top: 1px solid var(--border-light);
+}
+
+.tool-btn-s {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: none;
+  background: var(--bg-card);
+  cursor: pointer;
+  font-size: 11px;
+  border-radius: 4px;
+  color: var(--text-secondary);
+  transition: all 0.15s ease;
+}
+
+.tool-btn-s:hover {
+  background: var(--primary-bg);
+  color: var(--primary);
+  border-radius: 8px;
+}
+
+/* 활성 도구 리스트 */
+.active-tools-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.active-tool-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: var(--bg-card);
+  border-radius: 8px;
+  border-left: 4px solid;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+}
+
+.tool-name-s {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tool-actions-s {
+  display: flex;
+  gap: 6px;
+}
+
+.tool-btn-mini {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: var(--bg-body);
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  transition: all 0.2s ease;
+}
+
+.tool-btn-mini:hover {
+  background: var(--primary);
+  color: white;
+  transform: scale(1.05);
+}
+
+.tool-btn-mini.danger:hover {
+  background: var(--danger);
+}
+
+/* 체크박스 옵션 */
+.checkbox-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  background: var(--bg-card);
+  border-radius: 8px;
+  margin-bottom: 6px;
+  transition: all 0.2s ease;
+}
+
+.checkbox-option:hover {
+  background: var(--primary-bg);
+}
+
+.checkbox-option input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+}
+
+/* 사이드바 액션 버튼 */
+.sidebar-actions {
+  padding: 20px;
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--bg-body);
+  border-top: 1px solid var(--border-light);
+}
+
+.btn-full {
+  width: 100%;
+  justify-content: center;
+  padding: 14px 20px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn-secondary {
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  color: var(--text-primary);
+}
+
+.btn-secondary:hover {
+  background: var(--bg-secondary);
+  border-color: var(--border-color);
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, var(--primary) 0%, #8b5cf6 100%);
+  border: none;
+  color: white;
+}
+
+.btn-primary:hover {
+  opacity: 0.9;
+}
+
+.btn-primary:disabled,
+.btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 반응형 */
+@media (max-width: 1024px) {
+  .analysis-sidebar {
+    width: 100%;
+    height: auto;
+    max-height: 400px;
+    position: static;
+  }
+
+  .sidebar-actions {
+    flex-direction: row;
+  }
+
+  .sidebar-actions .btn-full {
+    flex: 1;
+  }
+}

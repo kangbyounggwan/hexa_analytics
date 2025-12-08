@@ -39,19 +39,15 @@ export default function ConnectPage() {
     if (!user) return;
 
     try {
-      const t0 = performance.now();
-      console.log('[LoadDataSources] START');
       setLoading(true);
 
       const sources = await getDataSources(user.id);
-      console.log(`[LoadDataSources] getDataSources: ${(performance.now() - t0).toFixed(0)}ms, count: ${sources.length}`);
 
       // 카드 목록 표시
       setDataSources(sources);
       setLoading(false);
 
       // 백그라운드에서 데이터 개수 조회 (병렬)
-      const t1 = performance.now();
       const counts: Record<string, number> = {};
       await Promise.all(
         sources.map(async (source) => {
@@ -65,8 +61,6 @@ export default function ConnectPage() {
         })
       );
       setDataCountMap(counts);
-      console.log(`[LoadDataSources] Data counts: ${(performance.now() - t1).toFixed(0)}ms`);
-      console.log(`[LoadDataSources] TOTAL: ${(performance.now() - t0).toFixed(0)}ms`);
     } catch (error) {
       console.error('데이터 소스 로드 실패:', error);
       setLoading(false);
@@ -118,8 +112,6 @@ export default function ConnectPage() {
   useEffect(() => {
     if (!user) return;
 
-    console.log(`[Background] activeSourcesKey: "${activeSourcesKey}"`);
-
     const currentSources = dataSourcesRef.current;
 
     // 현재 활성화되고 에러가 아닌 소스 ID 목록
@@ -130,7 +122,6 @@ export default function ConnectPage() {
     // 비활성화되거나 에러인 소스의 인터벌 정리
     intervalsRef.current.forEach((intervalId, sourceId) => {
       if (!activeSourceIds.has(sourceId)) {
-        console.log(`[Background] Stopping interval for: ${sourceId}`);
         clearInterval(intervalId);
         intervalsRef.current.delete(sourceId);
       }
@@ -140,14 +131,11 @@ export default function ConnectPage() {
     currentSources.forEach((config) => {
       // isActive이고 에러 상태가 아닌 경우만 백그라운드 수집
       if (config.isActive && config.status !== 'error' && !intervalsRef.current.has(config.id)) {
-        console.log(`[Background] Starting interval for: ${config.name} (${config.id}), every ${config.interval || 60}s`);
-
         // 첫 fetch 실행
         fetchData(config.id);
 
         // 주기적 fetch 설정
         const intervalId = setInterval(() => {
-          console.log(`[Background] Fetching: ${config.name} at ${new Date().toLocaleTimeString()}`);
           fetchData(config.id);
         }, (config.interval || 60) * 1000);
 
@@ -161,7 +149,6 @@ export default function ConnectPage() {
   // 컴포넌트 언마운트 시에만 인터벌 정리
   useEffect(() => {
     return () => {
-      console.log('[Background] Component unmount - cleaning up all intervals');
       intervalsRef.current.forEach((intervalId) => clearInterval(intervalId));
       intervalsRef.current.clear();
     };
@@ -264,18 +251,13 @@ export default function ConnectPage() {
     const dataArray = extractDataArray(response, config.dataPath);
     const currentTime = new Date().toISOString();
 
-    console.log(`[ExtractEntityData] dataArray length: ${dataArray.length}`);
-    console.log(`[ExtractEntityData] analysisFields: ${config.analysisFields?.length || 0}`);
-
     // 분석 필드가 없으면 빈 결과 반환
     if (!config.analysisFields || config.analysisFields.length === 0) {
-      console.log(`[ExtractEntityData] No analysis fields, returning empty`);
       return result;
     }
 
     // 선택된 분석 필드들 처리
     const selectedFields = config.analysisFields.filter(f => f.selected);
-    console.log(`[ExtractEntityData] selectedFields: ${selectedFields.length}, keys: ${selectedFields.map(f => `${f.key}(PK:${f.isPrimaryKey})`).join(', ')}`);
 
     // 프라이머리 키 필드 찾기
     const primaryKeyField = selectedFields.find(f => f.isPrimaryKey);
@@ -369,6 +351,59 @@ export default function ConnectPage() {
     return result;
   };
 
+  // 중첩 경로를 객체로 변환하는 헬퍼 함수
+  const setNestedValue = (obj: Record<string, unknown>, path: string, value: unknown): void => {
+    const keys = path.split('.');
+    let current = obj;
+
+    for (let i = 0; i < keys.length - 1; i++) {
+      const key = keys[i];
+      if (!(key in current) || typeof current[key] !== 'object' || current[key] === null) {
+        current[key] = {};
+      }
+      current = current[key] as Record<string, unknown>;
+    }
+
+    current[keys[keys.length - 1]] = value;
+  };
+
+  // 테스트용 데이터 추출 (선택된 필드 표시)
+  const extractPreviewData = (response: unknown, config: Omit<DataSourceConfig, 'id'>): Record<string, unknown>[] => {
+    const dataArray = extractDataArray(response, config.dataPath);
+    const currentTime = new Date().toISOString();
+
+    // 선택된 필드 목록 (analysisFields에서 selected가 true인 것들)
+    const selectedFields = (config.analysisFields || []).filter(f => f.selected);
+
+    return dataArray.slice(0, 5).map((item, index) => {
+      const record = item as Record<string, unknown>;
+      const result: Record<string, unknown> = {};
+
+      // 타임스탬프
+      if (config.useCurrentTime) {
+        const time = new Date(currentTime);
+        time.setMilliseconds(time.getMilliseconds() + index);
+        result.timestamp = time.toISOString();
+      } else if (config.timestampField) {
+        result.timestamp = getFieldValue(record, config.timestampField);
+      }
+
+      // 선택된 필드들 추출
+      if (selectedFields.length > 0) {
+        for (const field of selectedFields) {
+          const value = getFieldValue(record, field.key);
+          // 중첩 경로를 객체로 변환 (예: "position.x" -> { position: { x: value } })
+          setNestedValue(result, field.key, value);
+        }
+      } else {
+        // 선택된 필드가 없으면 원본 레코드 반환
+        return { timestamp: result.timestamp, ...record };
+      }
+
+      return result;
+    });
+  };
+
   // 레거시 extractData (테스트용)
   const extractData = (response: unknown, config: Omit<DataSourceConfig, 'id'>, useCurrentTime = false): TimeSeriesData[] => {
     const dataArray = extractDataArray(response, config.dataPath);
@@ -398,22 +433,12 @@ export default function ConnectPage() {
   };
 
   const fetchData = async (sourceId: string) => {
-    const t0 = performance.now();
-    console.log(`[FetchData] START: ${sourceId}`);
-
-    if (!user) {
-      console.log(`[FetchData] SKIP: no user`);
-      return;
-    }
+    if (!user) return;
 
     const source = dataSourcesRef.current.find((s) => s.id === sourceId);
-    if (!source) {
-      console.log(`[FetchData] SKIP: source not found`);
-      return;
-    }
+    if (!source) return;
 
     try {
-      const t1 = performance.now();
       const headers = buildHeaders(source, source.method === 'POST');
       const options: RequestInit = {
         method: source.method,
@@ -425,15 +450,12 @@ export default function ConnectPage() {
       }
 
       const response = await fetch(source.url, options);
-      console.log(`[FetchData] API fetch: ${(performance.now() - t1).toFixed(0)}ms`);
 
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
 
-      const t2 = performance.now();
       const json = await response.json();
-      console.log(`[FetchData] JSON parse: ${(performance.now() - t2).toFixed(0)}ms`);
       const fetchTimestamp = new Date().toISOString();
 
       // ========================================
@@ -523,9 +545,7 @@ export default function ConnectPage() {
       };
 
       // 엔티티 기반 데이터 추출
-      const t4 = performance.now();
       const entityResult = extractEntityData(json, sourceWithUpdatedFields, source.useCurrentTime);
-      console.log(`[FetchData] Extract entity data: ${(performance.now() - t4).toFixed(0)}ms, count: ${entityResult.data.length}`);
 
       // 엔티티 기반으로 DB에 저장 (비동기 - 완료 대기 안함)
       if (entityResult.data.length > 0) {
@@ -573,16 +593,12 @@ export default function ConnectPage() {
         status: 'connected',
         lastSync: fetchTimestamp,
         lastError: undefined,
-      }).catch(err => console.error('[FetchData] Update data source error:', err));
-
-      console.log(`[FetchData] TOTAL: ${(performance.now() - t0).toFixed(0)}ms`);
+      }).catch(() => {});
     } catch (error) {
-      console.error(`[FetchData] ERROR:`, error);
       const errorMessage = error instanceof Error ? error.message : '알 수 없는 오류';
 
       // 오류 발생 시 백그라운드 수집 즉시 중지
       if (intervalsRef.current.has(sourceId)) {
-        console.log(`[Background] Error occurred, stopping interval for: ${sourceId}`);
         clearInterval(intervalsRef.current.get(sourceId));
         intervalsRef.current.delete(sourceId);
       }
@@ -604,12 +620,7 @@ export default function ConnectPage() {
     setTestResult(null);
 
     try {
-      console.log('[Test] URL:', config.url);
-      console.log('[Test] Method:', config.method);
-      console.log('[Test] AuthType:', config.authType);
-      console.log('[Test] AuthValue:', config.authValue ? `${config.authValue.substring(0, 10)}...` : '(empty)');
       const headers = buildHeaders(config, config.method === 'POST');
-      console.log('[Test] Headers:', JSON.stringify(headers));
 
       const options: RequestInit = {
         method: config.method,
@@ -621,9 +632,7 @@ export default function ConnectPage() {
       }
 
       const response = await fetch(config.url, options);
-      console.log('[Test] Response status:', response.status);
       const json = await response.json();
-      console.log('[Test] Response JSON:', json);
 
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -634,12 +643,58 @@ export default function ConnectPage() {
         throw new Error(json.message || json.error || 'API 오류');
       }
 
-      const extractedData = extractData(json, config);
+      // 편집 중인 경우 DB에서 최신 필드 설정 가져오기
+      let configWithFields = config;
+      if (editingId) {
+        try {
+          const savedFields = await getFieldConfigurations(editingId);
+          if (savedFields && savedFields.length > 0) {
+            configWithFields = {
+              ...config,
+              analysisFields: savedFields,
+            };
+          }
+        } catch {
+          // 필드 설정 로드 실패 시 무시
+        }
+      }
+
+      // 선택된 필드 기반 미리보기 데이터
+      const previewData = extractPreviewData(json, configWithFields);
+      const dataArray = extractDataArray(json, configWithFields.dataPath);
+      const selectedFieldCount = (configWithFields.analysisFields || []).filter(f => f.selected).length;
+
+      // 편집 중인 경우 표본 데이터 업데이트 (verbose: true로 비교 로그 출력)
+      let schemaWarningCount = 0;
+      if (editingId && user) {
+        try {
+          schemaWarningCount = await saveRawApiResponse(
+            editingId,
+            user.id,
+            {
+              url: config.url,
+              method: config.method,
+              headers: config.headers,
+              body: config.body,
+            },
+            {
+              status: response.status,
+              body: json,
+            },
+            dataArray.length,
+            { verbose: true }
+          );
+          // 로컬 상태 업데이트
+          updateLocalSource(editingId, { schemaWarningCount });
+        } catch {
+          // 무시
+        }
+      }
 
       setTestResult({
         success: true,
-        message: `성공! ${extractedData.length}개의 데이터 포인트를 가져왔습니다.`,
-        data: extractedData.slice(0, 5),
+        message: `성공! ${dataArray.length}개의 레코드, ${selectedFieldCount}개의 선택된 필드`,
+        data: previewData,
         rawData: json,
       });
     } catch (error) {
@@ -913,6 +968,25 @@ export default function ConnectPage() {
                   </div>
                 )}
 
+                {/* 스키마 경고 표시 */}
+                {source.schemaWarningCount !== undefined && source.schemaWarningCount > 0 && (
+                  <div className="mapping-alert mapping-alert-warning">
+                    <AlertCircle size={14} />
+                    <div className="mapping-alert-content">
+                      <span className="mapping-alert-title">스키마 변경 감지</span>
+                      <span className="mapping-alert-desc">
+                        API 응답 필드가 표본과 {source.schemaWarningCount}개 다름
+                      </span>
+                    </div>
+                    <button
+                      className="btn-link-sm"
+                      onClick={() => setFieldSelectorId(source.id)}
+                    >
+                      확인
+                    </button>
+                  </div>
+                )}
+
                 <div className="source-footer-actions">
                   <button
                     className={`btn btn-sm ${source.isActive ? 'btn-warning' : 'btn-primary'}`}
@@ -981,38 +1055,16 @@ export default function ConnectPage() {
               // field_configurations 테이블에 저장은 FieldSelectorModal에서 이미 처리됨
               // DB에서 최신 필드 설정을 다시 로드
               try {
-                console.log(`[ConnectPage] Loading field configurations from DB for source: ${fieldSelectorId}`);
                 const savedFields = await getFieldConfigurations(fieldSelectorId);
-                
-                console.log(`[ConnectPage] Loaded ${savedFields.length} fields from DB:`, {
-                  fields: savedFields.map(f => ({
-                    key: f.key,
-                    type: f.type,
-                    selected: f.selected,
-                    isPrimaryKey: f.isPrimaryKey,
-                    mappingType: f.mappingType,
-                    valueMappingsCount: f.valueMappings?.length || 0,
-                  })),
-                });
-                
                 const valueFieldData = savedFields.find(f => f.mappingType === 'timeseries' || f.mappingType === 'text_to_number');
-                if (valueFieldData) {
-                  console.log(`[ConnectPage] Value field found:`, {
-                    key: valueFieldData.key,
-                    mappingType: valueFieldData.mappingType,
-                    valueMappings: valueFieldData.valueMappings,
-                  });
-                }
-                
+
                 updateLocalSource(fieldSelectorId, {
                   analysisFields: savedFields,
                   valueField: valueFieldData?.key || '',
                   valueMappings: valueFieldData?.valueMappings || [],
                 });
-                
-                console.log(`[ConnectPage] Local state updated with ${savedFields.length} fields`);
-              } catch (error) {
-                console.error('[ConnectPage] 필드 설정 로드 실패:', error);
+              } catch {
+                // 필드 설정 로드 실패 시 무시
               }
             }}
           />

@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
-import { Plus, Trash2, X, Filter, ArrowRight, BarChart3, Activity, Tag, Bell, Hash, Zap, Key, Loader2, Database, Link2 } from 'lucide-react';
+import { Plus, Trash2, X, Filter, ArrowRight, BarChart3, Activity, Tag, Bell, Hash, Zap, Key, Loader2, Database, Link2, Eye } from 'lucide-react';
 import type { DataSourceConfig, ValueMapping, AnalysisField, FieldMappingType, AutoMappingConfig, ForeignKeyConfig } from '../types';
 import { getRawApiResponse, getFieldConfigurations, saveFieldConfigurations } from '../services/dataSourceService';
 import { supabase } from '../services/supabase';
+import JoinedDataPreviewModal from './JoinedDataPreviewModal';
 import './FieldSelectorModal.css';
 
 // 매핑 타입 정보
@@ -50,6 +51,7 @@ export default function FieldSelectorModal({ source, allSources = [], onClose, o
   const [showForeignKeyModal, setShowForeignKeyModal] = useState(false);
   const [fkSelectedSourceId, setFkSelectedSourceId] = useState<string | null>(null);
   const [selectedFieldPath, setSelectedFieldPath] = useState<string | null>(null);
+  const [joinPreviewField, setJoinPreviewField] = useState<FieldAnalysis | null>(null);
   const [loading, setLoading] = useState(true);
   const [sampleData, setSampleData] = useState<unknown | null>(null);
   const [saving, setSaving] = useState(false);
@@ -746,6 +748,18 @@ export default function FieldSelectorModal({ source, allSources = [], onClose, o
                             <span className="key-hint">다른 소스 참조</span>
                           )}
                         </button>
+
+                        {/* 외래 키가 설정된 경우 통합 데이터 미리보기 버튼 */}
+                        {selectedField.foreignKey && (
+                          <button
+                            className="key-btn preview"
+                            onClick={() => setJoinPreviewField(selectedField)}
+                          >
+                            <Eye size={14} />
+                            <span className="key-label">통합 데이터</span>
+                            <span className="key-hint">미리보기</span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1116,6 +1130,20 @@ export default function FieldSelectorModal({ source, allSources = [], onClose, o
           </div>
         </div>
       </div>
+
+      {/* 외래키 통합 데이터 미리보기 모달 */}
+      {joinPreviewField && joinPreviewField.foreignKey && (
+        <JoinedDataPreviewModal
+          source={source}
+          fkField={{
+            key: joinPreviewField.path,
+            type: joinPreviewField.type,
+            selected: joinPreviewField.selected,
+            foreignKey: joinPreviewField.foreignKey,
+          }}
+          onClose={() => setJoinPreviewField(null)}
+        />
+      )}
     </div>
   );
 }

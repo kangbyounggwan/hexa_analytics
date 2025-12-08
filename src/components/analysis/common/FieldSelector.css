@@ -1,0 +1,274 @@
+/* 필드 선택 영역 (컴팩트) */
+.field-selector-compact {
+  padding: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: 16px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
+  overflow: hidden;
+}
+
+.field-selector-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 20px;
+  background: linear-gradient(135deg, #1e293b 0%, #334155 100%);
+  color: white;
+}
+
+.field-selector-header h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: white;
+}
+
+.field-selector-header .btn-ghost {
+  color: white;
+  border-color: rgba(255, 255, 255, 0.3);
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.field-selector-header .btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.badge-sm {
+  background: rgba(255, 255, 255, 0.2);
+  color: white;
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.field-chips-wrapper {
+  padding: 20px;
+}
+
+.btn-xs {
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 8px;
+}
+
+/* 소스 필드 그룹 */
+.source-field-group {
+  margin-bottom: 16px;
+}
+
+.source-field-group:last-child {
+  margin-bottom: 0;
+}
+
+.source-group-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-secondary);
+  border-radius: 8px;
+  margin-bottom: 10px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.source-group-header:hover {
+  background: var(--primary-bg);
+}
+
+.source-group-header svg {
+  color: var(--primary);
+}
+
+.source-group-header > span:first-of-type {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.source-selected-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--primary-bg);
+  padding: 2px 8px;
+  border-radius: 8px;
+}
+
+.source-field-count {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  background: var(--bg-body);
+  padding: 2px 8px;
+  border-radius: 8px;
+}
+
+.field-chips-compact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.field-chip-sm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  background: var(--bg-body);
+  border: 2px solid var(--border-light);
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+}
+
+.field-chip-sm:hover {
+  border-color: var(--primary);
+  background: var(--primary-bg);
+}
+
+.field-chip-sm.selected {
+  font-weight: 600;
+  border-color: transparent;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+/* 정적 분석용 필드 칩 */
+.field-chip-static {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--bg-body);
+  border: 2px solid var(--border-light);
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+}
+
+.field-chip-static:hover {
+  border-color: var(--primary);
+  background: var(--primary-bg);
+}
+
+.field-chip-static.selected {
+  font-weight: 600;
+  border-color: transparent;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+.color-dot-sm {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px white;
+}
+
+.field-type-badge {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: white;
+}
+
+.field-type-badge-sm {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  color: white;
+  flex-shrink: 0;
+}
+
+/* 선택된 필드 컨트롤 바 */
+.selected-fields-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-light);
+}
+
+.field-control-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-body);
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+}
+
+.field-name-sm {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ctrl-btn {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: var(--bg-card);
+  cursor: pointer;
+  color: var(--text-muted);
+  border-radius: 6px;
+  transition: all 0.2s ease;
+}
+
+.ctrl-btn:hover {
+  background: var(--primary-bg);
+  color: var(--primary);
+}
+
+.ctrl-btn.off {
+  opacity: 0.4;
+}
+
+.ctrl-btn.on {
+  color: var(--primary);
+  background: var(--primary-bg);
+}
+
+.ctrl-btn.remove:hover {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+/* 반응형 */
+@media (max-width: 768px) {
+  .field-chips-compact {
+    max-height: 120px;
+    overflow-y: auto;
+  }
+}

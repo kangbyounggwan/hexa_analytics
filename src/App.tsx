@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import Layout from "./components/Layout";
 import HomePage from "./pages/HomePage";
 import ConnectPage from "./pages/ConnectPage";
+import DataAssemblePage from "./pages/DataAssemblePage";
 import AnalysisPage from "./pages/AnalysisPage";
 import AnalysisArchivePage from "./pages/AnalysisArchivePage";
 import StaticAnalysisPage from "./pages/StaticAnalysisPage";
@@ -65,6 +66,7 @@ function App() {
           <Route path="/" element={<Layout />}>
             <Route index element={<HomePage />} />
             <Route path="connect" element={<ConnectPage />} />
+            <Route path="connect/assemble" element={<DataAssemblePage />} />
             <Route path="analysis" element={<AnalysisPage />} />
             <Route path="analysis/static" element={<StaticAnalysisPage />} />
             <Route path="analysis/archive" element={<AnalysisArchivePage />} />

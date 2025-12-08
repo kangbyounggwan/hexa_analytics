@@ -137,6 +137,8 @@ export interface DataSourceConfig {
   // 매핑 검증 상태
   mappingStatus?: 'valid' | 'warning' | 'error' | 'unchecked';
   mappingIssues?: MappingIssue[];
+  // 스키마 경고 (필드 변경 감지)
+  schemaWarningCount?: number;
 }
 
 // --- Analysis Archive Types ---
